@@ -15,6 +15,7 @@ Validation split uses strictly held-out true-polygon images (benchmark-v1/seg va
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections import Counter
@@ -24,7 +25,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend.segmentation import _run_onnx_inference, select_parcel_and_damage_masks
+from backend.dual_engine import run_seg_v2
+from backend.grading import select_parcel_and_damage_masks
 from scripts.synth_defects import synthesize_box_collapse, synthesize_wet_stain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,21 +133,20 @@ def parse_yolo_polys(label_path: Path, h: int, w: int) -> list[tuple[int, np.nda
 
 
 def infer_parcel_mask(rgb: np.ndarray, fallback_union: np.ndarray | None = None) -> np.ndarray | None:
-    """Use existing ONNX segmenter to recover parcel silhouette for images lacking class-0 polygon."""
+    """Use existing v2 ONNX segmenter (or fast 256px GrabCut fallback) to recover parcel silhouette."""
     try:
-        _, raw_labels, full_masks, conf_list, _, _ = _run_onnx_inference(rgb, size=416, confidence=0.20, score_damage=False)
+        _, raw_labels, full_masks, conf_list, _, _, _ = run_seg_v2(rgb, size=416, confidence=0.18)
         parcel, _, _ = select_parcel_and_damage_masks(raw_labels, full_masks, conf_list)
         if parcel is not None and int(parcel.sum()) > 0:
             if fallback_union is not None and np.any(fallback_union):
-                # Ensure predicted parcel actually covers the damage region
                 overlap = int((parcel & fallback_union).sum()) / max(1, int(fallback_union.sum()))
-                if overlap >= 0.45:
+                if overlap >= 0.35:
                     return parcel | fallback_union
             else:
                 return parcel
     except Exception:
         pass
-    # Fallback: convex hull / soft GrabCut around central box or damage union
+    # Fast 256px GrabCut fallback (>50x faster than full-resolution GrabCut)
     h, w = rgb.shape[:2]
     if fallback_union is not None and np.any(fallback_union):
         ys, xs = np.nonzero(fallback_union)
@@ -155,11 +156,17 @@ def infer_parcel_mask(rgb: np.ndarray, fallback_union: np.ndarray | None = None)
         y2 = min(h - 2, int(ys.max() + h * 0.12))
     else:
         x1, y1, x2, y2 = int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
-    mask = np.zeros((h, w), dtype=np.uint8)
+    scale = min(1.0, 256.0 / max(h, w))
+    sw, sh = max(16, int(round(w * scale))), max(16, int(round(h * scale)))
+    small = cv2.resize(rgb, (sw, sh), interpolation=cv2.INTER_AREA) if scale < 1.0 else rgb
+    rx1, ry1 = max(1, int(round(x1 * scale))), max(1, int(round(y1 * scale)))
+    rx2, ry2 = min(sw - 1, int(round(x2 * scale))), min(sh - 1, int(round(y2 * scale)))
+    mask = np.zeros((sh, sw), dtype=np.uint8)
     bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
     try:
-        cv2.grabCut(rgb, mask, (x1, y1, max(8, x2 - x1), max(8, y2 - y1)), bgd, fgd, 2, cv2.GC_INIT_WITH_RECT)
-        fg = (mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)
+        cv2.grabCut(small, mask, (rx1, ry1, max(8, rx2 - rx1), max(8, ry2 - ry1)), bgd, fgd, 2, cv2.GC_INIT_WITH_RECT)
+        fg_s = ((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.uint8) * 255
+        fg = cv2.resize(fg_s, (w, h), interpolation=cv2.INTER_NEAREST) > 0
         if fg.mean() >= 0.08:
             return fg | (fallback_union if fallback_union is not None else False)
     except Exception:
@@ -235,10 +242,50 @@ def save_sample(split: str, stem: str, rgb: np.ndarray, label_lines: list[str], 
         (lbl_dir / f"{s}.txt").write_text(label_text, encoding="utf-8")
 
 
+def _portrait_mobile_frame(rgb: np.ndarray, lines: list[str], rng: np.random.Generator) -> tuple[np.ndarray, list[str]]:
+    """Simulate a tall 9:19 smartphone screenshot with top/bottom dark or light bars so YOLO11n-seg
+    stays sharp on mobile screenshots and vertical phone captures without shrinking damage recall."""
+    h, w = rgb.shape[:2]
+    target_h = int(round(w * float(rng.uniform(1.75, 2.15))))
+    if target_h <= h + 40:
+        return rgb, lines
+    pad_total = target_h - h
+    pad_top = int(round(pad_total * float(rng.uniform(0.28, 0.55))))
+    bg_val = int(rng.choice([0, 12, 245, 255]))
+    canvas = np.full((target_h, w, 3), bg_val, dtype=np.uint8)
+    canvas[pad_top : pad_top + h, :] = rgb
+    out_lines = []
+    for ln in lines:
+        parts = ln.strip().split()
+        if len(parts) < 7:
+            continue
+        cid = parts[0]
+        vals = [float(v) for v in parts[1:]]
+        coords = []
+        for i in range(0, len(vals), 2):
+            nx = float(np.clip(vals[i], 0.0, 1.0))
+            ny = float(np.clip((vals[i + 1] * h + pad_top) / target_h, 0.0, 1.0))
+            coords.append(f"{nx:.6f}")
+            coords.append(f"{ny:.6f}")
+        out_lines.append(f"{cid} " + " ".join(coords))
+    return canvas, out_lines
+
+
 def main() -> None:
     if OUT_DIR.exists():
         shutil.rmtree(OUT_DIR)
     eval_shas, eval_dhashes = collect_frozen_eval_fingerprints()
+    # Also guard any held-out real-wet test images from leaking into YOLO11n-seg training!
+    open_v3_path = ROOT / "data/annotations-v2/training-manifest-v3.json"
+    if open_v3_path.is_file():
+        tm3 = json.loads(open_v3_path.read_text(encoding="utf-8"))
+        for sp in ("val_wet", "test_real_wet"):
+            for rec in tm3.get(sp, []):
+                if rec.get("sha256"):
+                    eval_shas.add(rec["sha256"])
+                p = ROOT / rec["path"]
+                if p.is_file():
+                    eval_dhashes.append(dhash(p))
     print(f"Frozen eval guard: {len(eval_shas)} SHA-256, {len(eval_dhashes)} dHashes", flush=True)
 
     stats = Counter()
@@ -370,9 +417,133 @@ def main() -> None:
         if not dmg_masks and rec.get("label") == "intact":
             intact_pool_for_synth.append((stem, rgb, parcel))
 
-    # --- 4. Synthetic physically-grounded wet & collapse training samples (train ONLY) ---
+    # --- 3b. Open-source real Chinese courier boxes (chanllon dataset3: exact box + damage rectangles) ---
+    ch_dir = ROOT / "data/open-datasets/chanllon/dataset3"
+    if ch_dir.is_dir():
+        ch_jsons = sorted(ch_dir.glob("*.json"))
+        ch_intact_added = 0
+        for jf in ch_jsons:
+            jpg = jf.with_suffix(".jpg")
+            if not jpg.is_file():
+                continue
+            sha = hashlib.sha256(jpg.read_bytes()).hexdigest()
+            if is_leaked(sha, jpg, eval_shas, eval_dhashes, max_hamming=8):
+                stats["chanllon_quarantined"] += 1
+                continue
+            obj = json.loads(jf.read_text(encoding="utf-8", errors="ignore"))
+            shapes = obj.get("shapes") or []
+            box_rects = [s["points"] for s in shapes if s.get("label") == "box" and len(s.get("points", [])) >= 2]
+            dmg_rects = [s["points"] for s in shapes if s.get("label") == "damage" and len(s.get("points", [])) >= 2]
+            if not dmg_rects:
+                # Cap intact chanllon boxes to 260 so train remains damage-rich and fast
+                if ch_intact_added >= 260:
+                    continue
+                ch_intact_added += 1
+            rgb = np.asarray(Image.open(jpg).convert("RGB"))
+            h, w = rgb.shape[:2]
+            parcel = None
+            if box_rects:
+                pts = box_rects[0]
+                bx1, by1 = int(round(min(pts[0][0], pts[1][0]))), int(round(min(pts[0][1], pts[1][1])))
+                bx2, by2 = int(round(max(pts[0][0], pts[1][0]))), int(round(max(pts[0][1], pts[1][1])))
+                parcel = box_to_grabcut_mask(rgb, (bx1, by1, bx2, by2))
+                if int(parcel.sum()) < h * w * 0.04:
+                    parcel = np.zeros((h, w), dtype=bool)
+                    parcel[max(0, by1):min(h, by2), max(0, bx1):min(w, bx2)] = True
+            if parcel is None:
+                parcel = infer_parcel_mask(rgb)
+            if parcel is None:
+                continue
+            dmg_masks = []
+            for pts in dmg_rects:
+                dx1, dy1 = int(round(min(pts[0][0], pts[1][0]))), int(round(min(pts[0][1], pts[1][1])))
+                dx2, dy2 = int(round(max(pts[0][0], pts[1][0]))), int(round(max(pts[0][1], pts[1][1])))
+                dm = box_to_grabcut_mask(rgb, (dx1, dy1, dx2, dy2))
+                if int(dm.sum()) >= 24:
+                    dmg_masks.append(dm)
+            lines = mask_to_yolo_polys(parcel, cls_id=0, min_area_ratio=0.01)
+            for dm in dmg_masks:
+                clipped = dm & parcel
+                if int(clipped.sum()) < 24:
+                    clipped = dm
+                lines.extend(mask_to_yolo_polys(clipped, cls_id=1, min_area_ratio=0.0006))
+            if not lines:
+                continue
+            stem = f"ch_{jpg.stem}"
+            save_sample("train", stem, rgb, lines, repeat=1)
+            stats["chanllon_damaged_train" if dmg_masks else "chanllon_intact_train"] += 1
+            if dmg_masks and rng.random() < 0.22:
+                # Mobile portrait-screenshot simulation for real smartphone courier boxes!
+                p_rgb, p_lines = _portrait_mobile_frame(rgb, lines, rng)
+                save_sample("train", f"mob_{stem}", p_rgb, p_lines, repeat=1)
+                stats["mobile_portrait_aug"] += 1
+            if not dmg_masks:
+                intact_pool_for_synth.append((stem, rgb, parcel))
+
+    # --- 3c. Curated Open-Source Real Wet & Damaged Cardboard Boxes (from training-manifest-v3.json) ---
+    if open_v3_path.is_file():
+        tm3 = json.loads(open_v3_path.read_text(encoding="utf-8"))
+        for idx, rec in enumerate(tm3.get("train", [])):
+            src_tag = rec.get("open_source") or ""
+            if not src_tag or src_tag.startswith("chanllon"):
+                continue
+            img_p = ROOT / rec["path"]
+            if not img_p.is_file():
+                continue
+            sha = rec.get("sha256") or hashlib.sha256(img_p.read_bytes()).hexdigest()
+            if is_leaked(sha, img_p, eval_shas, eval_dhashes, max_hamming=8):
+                stats["open_quarantined"] += 1
+                continue
+            rgb = np.asarray(Image.open(img_p).convert("RGB"))
+            h, w = rgb.shape[:2]
+            dmg_masks = []
+            for b in (rec.get("boxes") or []):
+                bb = b.get("bbox")
+                if not bb or len(bb) != 4:
+                    continue
+                x1, y1 = int(round(bb[0] * w / 1000.0)), int(round(bb[1] * h / 1000.0))
+                x2, y2 = int(round(bb[2] * w / 1000.0)), int(round(bb[3] * h / 1000.0))
+                dm = box_to_grabcut_mask(rgb, (x1, y1, x2, y2))
+                if int(dm.sum()) >= 24:
+                    dmg_masks.append(dm)
+            union_dmg = np.zeros((h, w), dtype=bool)
+            for dm in dmg_masks:
+                union_dmg |= dm
+            parcel = None
+            pboxes = rec.get("parcel_boxes") or []
+            if pboxes and len(pboxes[0]) == 4:
+                pb = pboxes[0]
+                px1, py1 = int(round(pb[0] * w / 1000.0)), int(round(pb[1] * h / 1000.0))
+                px2, py2 = int(round(pb[2] * w / 1000.0)), int(round(pb[3] * h / 1000.0))
+                parcel = box_to_grabcut_mask(rgb, (px1, py1, px2, py2))
+                if int(parcel.sum()) < h * w * 0.04:
+                    parcel = np.zeros((h, w), dtype=bool)
+                    parcel[max(0, py1):min(h, py2), max(0, px1):min(w, px2)] = True
+            if parcel is None:
+                parcel = infer_parcel_mask(rgb, fallback_union=union_dmg if dmg_masks else None)
+            if parcel is None:
+                continue
+            lines = mask_to_yolo_polys(parcel, cls_id=0, min_area_ratio=0.01)
+            for dm in dmg_masks:
+                clipped = dm & parcel
+                if int(clipped.sum()) < 24:
+                    clipped = dm
+                lines.extend(mask_to_yolo_polys(clipped, cls_id=1, min_area_ratio=0.0008))
+            if not lines:
+                continue
+            is_wet = (rec.get("defects") or {}).get("wet") == "present"
+            rep = 2 if (is_wet and dmg_masks) else 1
+            stem = f"open_{idx:04d}_{sha[:8]}"
+            save_sample("train", stem, rgb, lines, repeat=rep)
+            stats["open_wet_seg" if is_wet else "open_other_seg"] += 1
+            if dmg_masks and rng.random() < 0.25:
+                p_rgb, p_lines = _portrait_mobile_frame(rgb, lines, rng)
+                save_sample("train", f"mob_{stem}", p_rgb, p_lines, repeat=1)
+                stats["mobile_portrait_aug"] += 1
+
+    # --- 4. Synthetic physically-grounded 5-mode wet & collapse training samples (train ONLY) ---
     rng.shuffle(intact_pool_for_synth)
-    n_wet_synth = min(65, len(intact_pool_for_synth))
+    n_wet_synth = min(130, len(intact_pool_for_synth))
     for i in range(n_wet_synth):
         stem, rgb, parcel = intact_pool_for_synth[i]
         wet_rgb, wet_mask = synthesize_wet_stain(rgb, parcel, rng)
@@ -383,7 +554,7 @@ def main() -> None:
         save_sample("train", f"synth_wet_{i:03d}_{stem[:14]}", wet_rgb, lines, repeat=1)
         stats["synth_wet_train"] += 1
 
-    n_col_synth = min(55, len(intact_pool_for_synth))
+    n_col_synth = min(75, len(intact_pool_for_synth))
     for i in range(n_col_synth):
         stem, rgb, parcel = intact_pool_for_synth[(i + 17) % len(intact_pool_for_synth)]
         col_rgb, col_mask = synthesize_box_collapse(rgb, parcel, rng)

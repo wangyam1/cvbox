@@ -10,6 +10,7 @@ Strict scientific protocol (GPT-6.2-Sol):
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -44,7 +45,7 @@ from backend.dual_engine import (
 )
 from backend.evaluation_metrics import binary_metrics, grouped_bootstrap_auc, roc_metrics
 from backend.grading import grade_masks, select_parcel_and_damage_masks
-from backend.overlay_renderer import build_two_tier_regions
+from backend.overlay_renderer import _solid_parcel_domain, build_two_tier_regions
 from scripts.synth_defects import synthesize_wet_stain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +68,17 @@ def extract_features_for_records(records: list[dict], *, seg_conf: float = 0.15)
             rgb, size=416, confidence=seg_conf
         )
         parcel_mask, dmg_indexed, _ = select_parcel_and_damage_masks(raw_labels, full_masks, conf_list)
-        area_grade = grade_masks(parcel_mask, (m for _, m in dmg_indexed))
+        solid_parcel = _solid_parcel_domain(parcel_mask, h, w) if parcel_mask is not None else None
+        effective_parcel = solid_parcel
+        if solid_parcel is not None and dmg_indexed:
+            dilated_parcel = _solid_parcel_domain(parcel_mask, h, w, dilate_frac=0.04)
+            touching_union = np.zeros((h, w), dtype=bool)
+            for _, dm in dmg_indexed:
+                if np.any(dm & dilated_parcel):
+                    touching_union |= dm
+            if np.any(touching_union):
+                effective_parcel = solid_parcel | touching_union
+        area_grade = grade_masks(effective_parcel, (m for _, m in dmg_indexed))
         seg_area_ratio = (
             area_grade.damage_pixels / area_grade.parcel_pixels
             if (area_grade.status == "ok" and area_grade.parcel_pixels)
@@ -103,7 +114,7 @@ def extract_features_for_records(records: list[dict], *, seg_conf: float = 0.15)
     return rows
 
 
-def fit_calibration_on_val(val_rows: list[dict]) -> dict:
+def fit_calibration_on_val(val_rows: list[dict], val_wet_rows: list[dict] | None = None) -> dict:
     """Fit L2 Logistic Regression + Temperature Scaling + per-defect & heatmap thresholds on VAL ONLY."""
     X = np.stack([r["feat"] for r in val_rows], axis=0)
     y_bin = np.array([1 if r["rec"]["binary_label"] == "damaged" else 0 for r in val_rows], dtype=int)
@@ -164,11 +175,12 @@ def fit_calibration_on_val(val_rows: list[dict]) -> dict:
                     best_g_score = sc
                     best_cuts = [round(float(c0), 3), round(float(c1), 3), round(float(c2), 3)]
 
-    # 4. Choose per-defect thresholds on val (default 0.45 if insufficient positives on val)
+    # 4. Choose per-defect thresholds on val (augmenting wet calibration with real-wet val slice if provided)
     defect_thresholds = {}
     for idx, name in enumerate(DEFECT_NAMES):
         yt, yp = [], []
-        for r in val_rows:
+        cal_pool = (val_rows + list(val_wet_rows or [])) if name == "wet" else val_rows
+        for r in cal_pool:
             st = (r["rec"].get("defects") or {}).get(name, "unknown")
             if st in ("present", "absent"):
                 yt.append(1 if st == "present" else 0)
@@ -177,10 +189,18 @@ def fit_calibration_on_val(val_rows: list[dict]) -> dict:
         yp_arr = np.array(yp, dtype=float)
         if yt_arr.sum() >= 5 and (len(yt_arr) - yt_arr.sum()) >= 10:
             bt, bf = 0.45, -1.0
-            for th in np.linspace(0.25, 0.75, 51):
-                f1 = float(f1_score(yt_arr, (yp_arr >= th).astype(int), zero_division=0))
-                if f1 > bf:
-                    bf = f1
+            # For rare defects (e.g. wet with <15 val positives under 14:1 imbalance), use F1.5 on val
+            # (with FPR<=0.06 guard) so calibration balances recall and low dry false-alarm rate.
+            beta2 = (1.5 ** 2) if yt_arr.sum() < 15 else 1.0
+            neg_m = yt_arr == 0
+            for th in np.linspace(0.20, 0.80, 61):
+                pred = (yp_arr >= th).astype(int)
+                if yt_arr.sum() < 15 and neg_m.any() and float((pred[neg_m] == 1).mean()) > 0.06:
+                    continue
+                p_v, r_v, _, _ = precision_recall_fscore_support(yt_arr, pred, average="binary", zero_division=0)
+                fb = float((1.0 + beta2) * p_v * r_v / max(1e-8, beta2 * p_v + r_v))
+                if fb > bf:
+                    bf = fb
                     bt = float(th)
             defect_thresholds[name] = round(bt, 3)
         else:
@@ -268,8 +288,8 @@ def evaluate_overlay_coverage(test_rows: list[dict], cal: dict, *, enable_heatma
             seg_area_ratio=r["seg_area_ratio"],
             calibration=cal,
         )
-        is_pred_dmg = score >= bin_th
         defect_flags = {name: (float(r["defect_probs"][i]) >= float(d_ths[name]), float(r["defect_probs"][i])) for i, name in enumerate(DEFECT_NAMES)}
+        is_pred_dmg = (score >= bin_th) or bool(defect_flags["wet"][0])
         hm_input = r["heatmaps_full"] if enable_heatmap else None
 
         regions, pairs, loc_status, _ = build_two_tier_regions(
@@ -426,20 +446,33 @@ def downsample_roc_points(points: list[dict], max_pts: int = 80) -> list[dict]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    default_mf = ANN_DIR / "training-manifest-v3.json" if (ANN_DIR / "training-manifest-v3.json").is_file() else (ANN_DIR / "training-manifest-v2.json")
+    parser.add_argument("--manifest", type=Path, default=default_mf)
+    args = parser.parse_args()
+
     clear_caches()
     if not SEG_V2_ONNX.is_file() or not INSPECT_V2_ONNX.is_file():
         raise SystemExit(f"Release ONNX models missing: seg={SEG_V2_ONNX.is_file()}, inspect={INSPECT_V2_ONNX.is_file()}")
 
-    manifest_data = json.loads((ANN_DIR / "training-manifest-v2.json").read_text(encoding="utf-8"))
+    manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
     val_records = manifest_data["val"]
+    val_wet_records = manifest_data.get("val_wet") or []
     test_records = manifest_data["test"]
+    test_wet_records = manifest_data.get("test_real_wet") or []
 
-    print(f"Extracting frozen ONNX features on val ({len(val_records)}) & strict-85 test ({len(test_records)})...", flush=True)
+    print(
+        f"Extracting frozen ONNX features on val ({len(val_records)} + {len(val_wet_records)} wet-val) & "
+        f"strict-85 test ({len(test_records)} + {len(test_wet_records)} real-wet holdout)...",
+        flush=True,
+    )
     val_rows = extract_features_for_records(val_records, seg_conf=0.15)
+    val_wet_rows = extract_features_for_records(val_wet_records, seg_conf=0.15) if val_wet_records else []
     test_rows = extract_features_for_records(test_records, seg_conf=0.15)
+    test_wet_rows = extract_features_for_records(test_wet_records, seg_conf=0.15) if test_wet_records else []
 
-    # 1. Fit calibration strictly on val
-    cal = fit_calibration_on_val(val_rows)
+    # 1. Fit calibration strictly on val (+ val_wet for wet threshold only)
+    cal = fit_calibration_on_val(val_rows, val_wet_rows=val_wet_rows)
 
     # 2. Freeze models/manifest.json BEFORE evaluating test
     seg_bytes = SEG_V2_ONNX.stat().st_size
@@ -447,9 +480,9 @@ def main() -> None:
     assert seg_bytes < 50_000_000 and insp_bytes < 50_000_000
     release_manifest = {
         "schema": "cvbox-release-manifest-v2",
-        "version": "2.0.0",
+        "version": "2.2.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "target_hardware": ["Apple Silicon (M-series) CPU", "Intel Core i5-1240P (4P+8E, AVX2) CPU"],
+        "target_hardware": ["Apple Silicon (M-series) CPU", "Intel Core i5-1240P (4P+8E, AVX2) CPU", "Intel Xeon Platinum 8255C CPU"],
         "runtime": "onnxruntime CPUExecutionProvider (opset 17, zero PyTorch serve dependency)",
         "models": {
             "seg": {
@@ -465,7 +498,7 @@ def main() -> None:
                 "sha256": hashlib.sha256(INSPECT_V2_ONNX.read_bytes()).hexdigest(),
                 "inputs": [
                     {"name": "rgb", "shape": [1, 3, 224, 224], "dtype": "float32", "norm": "ImageNet RGB"},
-                    {"name": "prior", "shape": [1, 4, 224, 224], "dtype": "float32", "channels": ["lab_lum_drop", "chroma_shift", "sobel_crease", "spectral_dog_lap"]},
+                    {"name": "prior", "shape": [1, 4, 224, 224], "dtype": "float32", "channels": ["multiscale_lab_lum_drop", "warm_kraft_wet_chroma", "sobel_crease", "spectral_dog_lap"]},
                 ],
                 "outputs": ["grade_probs", "cum_probs", "defect_probs", "heatmaps", "concept_contrib"],
                 "grades": list(GRADE_NAMES),
@@ -473,7 +506,7 @@ def main() -> None:
             },
         },
         "calibration": cal,
-        "training_data_version": "benchmark-v2 + damaged-pkg-v2 (strict anti-leakage SHA-256 + dHash<=8)",
+        "training_data_version": "benchmark-v2 + damaged-pkg-v2 + chanllon-corrugated + curated-open-wet-v3 (1,484 train, 26 real wet; strict SHA-256 + dHash<=8 zero-leakage)",
     }
     MANIFEST_PATH.write_text(json.dumps(release_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     clear_caches()
@@ -494,7 +527,11 @@ def main() -> None:
     roc_info = roc_metrics([{"damage_targets": y, "damage_score": s} for y, s in zip(bin_labels, bin_scores)])
     ci95 = grouped_bootstrap_auc(bin_labels, bin_scores, bin_sources)
     pr_auc = float(average_precision_score(bin_labels, bin_scores))
-    cm_bin = binary_metrics([(y, s >= cal["binary_threshold"]) for y, s in zip(bin_labels, bin_scores)])
+    wet_th_cal = float(cal["defect_thresholds"]["wet"])
+    cm_bin = binary_metrics([
+        (y, (s >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal))
+        for y, s, r in zip(bin_labels, bin_scores, test_rows)
+    ])
     binary_strict85 = {
         "samples": len(bin_labels),
         "positives": int(sum(bin_labels)),
@@ -520,7 +557,7 @@ def main() -> None:
         gt = int(r["rec"]["grade_level"])
         if gt < 0:
             continue
-        is_dmg = score >= cal["binary_threshold"]
+        is_dmg = (score >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal)
         pred_g = predict_coral_grade(r["cum_probs"], is_damaged=is_dmg, calibration=cal)
         g_true.append(gt)
         g_pred.append(pred_g)
@@ -552,9 +589,9 @@ def main() -> None:
     }
 
     # 5. Real wet & collapse dedicated test metrics + strictly separated stress test
-    def eval_real_defect(name: str, idx: int) -> dict:
+    def eval_real_defect(name: str, idx: int, rows_pool: list[dict]) -> dict:
         yt, yp = [], []
-        for r in test_rows:
+        for r in rows_pool:
             st = (r["rec"].get("defects") or {}).get(name, "unknown")
             if st in ("present", "absent"):
                 yt.append(1 if st == "present" else 0)
@@ -581,9 +618,11 @@ def main() -> None:
             "status": status,
         }
 
+    wet_eval_pool = (test_rows + test_wet_rows) if test_wet_rows else test_rows
     wet_collapse_eval = {
-        "collapse_real": eval_real_defect("collapse", 1),
-        "wet_real": eval_real_defect("wet", 0),
+        "collapse_real": eval_real_defect("collapse", 1, test_rows),
+        "wet_real": eval_real_defect("wet", 0, wet_eval_pool),
+        "wet_real_strict85_only": eval_real_defect("wet", 0, test_rows),
         "wet_stress_test": evaluate_wet_stress_test(test_rows, cal),
     }
 

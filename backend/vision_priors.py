@@ -104,30 +104,45 @@ def compute_prior_maps(rgb_sq: np.ndarray) -> np.ndarray:
     """Compute 4-channel physics-guided visual priors on a 224x224 uint8 RGB image.
 
     Channels (all float32 scaled to approximately [0, 1]):
-      0: Local LAB luminance drop (morphological close(L) - L) -> moisture / water-stain absorption
-      1: Local chroma / saturation shift in LAB-HSV space -> wet darkening & oil/water stain tint
+      0: Multi-scale LAB luminance drop (36px + 96px morphological close + global dry-kraft p85 anchor)
+         -> captures BOTH localized water drops/stains AND broad whole-wall/bottom-up soaking
+      1: Warm-kraft chroma & wet-darkening interaction cue -> distinguishes warm-saturated wet
+         corrugated cardboard from achromatic cast shadows and dark holes
       2: Sobel crease & fold gradient energy -> structural deformation, dents & collapse ridges
-      3: Local Laplacian texture roughness -> distinguishes matte damp patches vs jagged tears/holes
+      3: Spatial-spectral high-pass residual + Laplacian roughness -> isolates jagged tears/fibers
     """
     lab = cv2.cvtColor(rgb_sq, cv2.COLOR_RGB2LAB).astype(np.float32)
     hsv = cv2.cvtColor(rgb_sq, cv2.COLOR_RGB2HSV).astype(np.float32)
     gray = cv2.cvtColor(rgb_sq, cv2.COLOR_RGB2GRAY).astype(np.float32)
 
-    # Channel 0: Illumination-normalized local luminance drop (wet cardboard darkens locally)
-    # Run morphological close at 1/4 scale (same 36px effective receptive field, >15x faster on CPU)
+    # Channel 0: Multi-scale illumination-normalized luminance drop
+    # Small kernel (36px eff.) catches spot/tideline stains; large kernel (96px eff.) + global dry p85
+    # catches broad capillary soaking where >40% of the box face is dampened.
     l_ch = lab[:, :, 0]
     h, w = l_ch.shape
     l_small = cv2.resize(l_ch, (max(16, w // 4), max(16, h // 4)), interpolation=cv2.INTER_AREA)
-    close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-    bg_small = cv2.morphologyEx(l_small, cv2.MORPH_CLOSE, close_k)
-    local_bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
-    lum_drop = np.clip((local_bg - l_ch) / 60.0, 0.0, 1.0)
+    close_k_s = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    close_k_l = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
+    bg_s = cv2.resize(cv2.morphologyEx(l_small, cv2.MORPH_CLOSE, close_k_s), (w, h), interpolation=cv2.INTER_LINEAR)
+    bg_l = cv2.resize(cv2.morphologyEx(l_small, cv2.MORPH_CLOSE, close_k_l), (w, h), interpolation=cv2.INTER_LINEAR)
+    drop_s = np.clip((bg_s - l_ch) / 55.0, 0.0, 1.0)
+    drop_l = np.clip((bg_l - l_ch) / 65.0, 0.0, 1.0)
+    # Exclude letterbox gray padding (114,114,114) and blown-out white labels when estimating dry reference L*
+    non_pad = ~((np.abs(rgb_sq[:, :, 0].astype(np.int16) - 114) <= 2)
+                & (np.abs(rgb_sq[:, :, 1].astype(np.int16) - 114) <= 2)
+                & (np.abs(rgb_sq[:, :, 2].astype(np.int16) - 114) <= 2))
+    valid_l = l_ch[non_pad] if np.any(non_pad) else l_ch.ravel()
+    dry_ref_l = float(np.clip(np.percentile(valid_l, 85), 95.0, 210.0))
+    drop_g = np.clip((dry_ref_l - l_ch) / 80.0, 0.0, 1.0)
+    lum_drop = np.clip(0.45 * drop_s + 0.35 * drop_l + 0.20 * drop_g, 0.0, 1.0)
 
-    # Channel 1: Relative chroma & warm-dark saturation cue (wet kraft cardboard shifts warmer/richer)
+    # Channel 1: Warm-kraft chroma & wet-darkening interaction cue
+    # Wet kraft cardboard darkens in L* while retaining/increasing warm-brown saturation (high S, positive a*/b*),
+    # unlike achromatic shadows or black puncture cavities which lose chroma.
     s_ch = hsv[:, :, 1] / 255.0
-    a_dev = np.abs(lab[:, :, 1] - float(np.median(lab[:, :, 1]))) / 40.0
-    b_dev = np.abs(lab[:, :, 2] - float(np.median(lab[:, :, 2]))) / 40.0
-    chroma_cue = np.clip(0.55 * s_ch + 0.25 * a_dev + 0.20 * b_dev, 0.0, 1.0)
+    warm_kraft = np.clip((lab[:, :, 2] - 128.0) / 42.0, 0.0, 1.0) * np.clip((lab[:, :, 1] - 122.0) / 28.0, 0.0, 1.0)
+    wet_interact = lum_drop * np.clip(0.35 + 0.65 * s_ch, 0.0, 1.0) * np.clip(0.40 + 0.60 * warm_kraft, 0.0, 1.0)
+    chroma_cue = np.clip(0.35 * s_ch + 0.25 * warm_kraft + 0.40 * wet_interact, 0.0, 1.0)
 
     # Channel 2: Crease / fold gradient energy (Sobel magnitude, log-compressed)
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)

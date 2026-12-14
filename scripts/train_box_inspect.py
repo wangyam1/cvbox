@@ -30,7 +30,7 @@ from backend.vision_priors import (
     normalize_rgb,
     project_mask_to_square,
 )
-from scripts.synth_defects import synthesize_box_collapse, synthesize_wet_stain
+from scripts.synth_defects import synthesize_box_collapse, synthesize_shadow_decoy, synthesize_wet_stain
 
 ROOT = Path(__file__).resolve().parents[1]
 ANN_DIR = ROOT / "data" / "annotations-v2"
@@ -50,9 +50,14 @@ def _load_rgb(path: Path) -> np.ndarray:
 def _boxes_to_mask(boxes: list[dict], h: int, w: int, filter_type: str | None = None) -> np.ndarray:
     mask = np.zeros((h, w), dtype=bool)
     for b in boxes or []:
+        if not isinstance(b, dict):
+            continue
         if filter_type and b.get("type") != filter_type:
             continue
-        x1, y1, x2, y2 = b["bbox"]
+        bb = b.get("bbox")
+        if not isinstance(bb, (list, tuple)) or len(bb) != 4 or not all(isinstance(v, (int, float)) for v in bb):
+            continue
+        x1, y1, x2, y2 = bb
         px1, py1 = int(round(x1 * w / 1000.0)), int(round(y1 * h / 1000.0))
         px2, py2 = int(round(x2 * w / 1000.0)), int(round(y2 * h / 1000.0))
         px1, py1 = max(0, px1), max(0, py1)
@@ -113,8 +118,8 @@ class ParcelInspectDataset(Dataset):
         records: list[dict],
         *,
         is_train: bool = False,
-        synth_wet_prob: float = 0.25,
-        synth_collapse_prob: float = 0.16,
+        synth_wet_prob: float = 0.06,
+        synth_collapse_prob: float = 0.12,
         seed: int = 42,
     ):
         self.records = records
@@ -151,12 +156,14 @@ class ParcelInspectDataset(Dataset):
                 ROOT / rec["seg_label_path"], h, w, swap_dp=bool(rec.get("swap_dp_classes"))
             )
         if parcel_mask is None and rec.get("parcel_boxes"):
-            pb = rec["parcel_boxes"][0]
-            px1, py1 = int(round(pb[0] * w / 1000.0)), int(round(pb[1] * h / 1000.0))
-            px2, py2 = int(round(pb[2] * w / 1000.0)), int(round(pb[3] * h / 1000.0))
-            if px2 > px1 + 8 and py2 > py1 + 8:
-                parcel_mask = np.zeros((h, w), dtype=bool)
-                parcel_mask[max(0, py1):min(h, py2), max(0, px1):min(w, px2)] = True
+            pboxes = rec["parcel_boxes"]
+            pb = pboxes if (len(pboxes) == 4 and isinstance(pboxes[0], (int, float))) else pboxes[0]
+            if isinstance(pb, (list, tuple)) and len(pb) == 4 and all(isinstance(v, (int, float)) for v in pb):
+                px1, py1 = int(round(pb[0] * w / 1000.0)), int(round(pb[1] * h / 1000.0))
+                px2, py2 = int(round(pb[2] * w / 1000.0)), int(round(pb[3] * h / 1000.0))
+                if px2 > px1 + 8 and py2 > py1 + 8:
+                    parcel_mask = np.zeros((h, w), dtype=bool)
+                    parcel_mask[max(0, py1):min(h, py2), max(0, px1):min(w, px2)] = True
 
         boxes = rec.get("boxes") or []
         if dmg_mask is None and boxes:
@@ -167,8 +174,9 @@ class ParcelInspectDataset(Dataset):
         grade = int(rec.get("grade_level", -1))
         defects_dict = dict(rec.get("defects") or {})
 
-        # Physically-grounded online synthetic dampness / collapse augmentation (TRAIN ONLY!)
-        # Apply wet synthesis across ALL grades (0..3) so wet stays strictly decorrelated from intact vs damaged!
+        # Physically-grounded online synthetic dampness / collapse / shadow decoy augmentation (TRAIN ONLY!)
+        # Apply 5-mode wet synthesis across ALL grades (0..3) so wet stays strictly decorrelated from intact vs damaged,
+        # and apply cast-shadow decoys on dry boxes so wet head never confuses shadows with water absorption.
         rng = np.random.default_rng()
         if self.is_train:
             if defects_dict.get("wet") != "present" and grade >= 0 and rng.random() < self.synth_wet_prob:
@@ -177,7 +185,6 @@ class ParcelInspectDataset(Dataset):
                     wet_mask = wet_mask | synth_wm
                     dmg_mask = (dmg_mask | synth_wm) if dmg_mask is not None else synth_wm
                     defects_dict["wet"] = "present"
-                    # Determine grade consistent with stain coverage
                     dom = max(1, int(parcel_mask.sum())) if parcel_mask is not None and np.any(parcel_mask) else h * w
                     grade = max(grade, 2 if (synth_wm.sum() / dom) >= 0.08 else 1)
             elif defects_dict.get("collapse") != "present" and grade in (0, 1, 2) and rng.random() < self.synth_collapse_prob:
@@ -187,6 +194,31 @@ class ParcelInspectDataset(Dataset):
                     dmg_mask = (dmg_mask | synth_cm) if dmg_mask is not None else synth_cm
                     defects_dict["collapse"] = "present"
                     grade = max(grade, 2)
+            elif defects_dict.get("wet") == "absent" and rng.random() < 0.20:
+                # Hard-negative dry cast shadow decoy (pure luminance drop without warm kraft saturation)
+                rgb = synthesize_shadow_decoy(rgb, rng)
+
+            # Close-up / partial-box smartphone crop simulation (20% prob)
+            if rng.random() < 0.20 and min(h, w) >= 120:
+                frac = float(rng.uniform(0.65, 0.90))
+                ch, cw = max(64, int(round(h * frac))), max(64, int(round(w * frac)))
+                focus = dmg_mask if (dmg_mask is not None and np.any(dmg_mask)) else parcel_mask
+                if focus is not None and np.any(focus):
+                    fys, fxs = np.nonzero(focus)
+                    cx, cy = int(fxs.mean()), int(fys.mean())
+                    x0 = int(np.clip(cx - cw // 2 + rng.integers(-cw // 8, cw // 8 + 1), 0, max(0, w - cw)))
+                    y0 = int(np.clip(cy - ch // 2 + rng.integers(-ch // 8, ch // 8 + 1), 0, max(0, h - ch)))
+                else:
+                    x0 = int(rng.integers(0, max(1, w - cw + 1)))
+                    y0 = int(rng.integers(0, max(1, h - ch + 1)))
+                rgb = rgb[y0 : y0 + ch, x0 : x0 + cw]
+                if parcel_mask is not None:
+                    parcel_mask = parcel_mask[y0 : y0 + ch, x0 : x0 + cw]
+                if dmg_mask is not None:
+                    dmg_mask = dmg_mask[y0 : y0 + ch, x0 : x0 + cw]
+                wet_mask = wet_mask[y0 : y0 + ch, x0 : x0 + cw]
+                col_mask = col_mask[y0 : y0 + ch, x0 : x0 + cw]
+                h, w = rgb.shape[:2]
 
         # Crop parcel square + align masks identically to serve preprocessing
         sq_rgb, meta = crop_parcel_square(rgb, parcel_mask, size=INSPECT_SIZE)
@@ -201,6 +233,18 @@ class ParcelInspectDataset(Dataset):
                 sq_dmg = np.ascontiguousarray(sq_dmg[:, ::-1])
                 sq_wet = np.ascontiguousarray(sq_wet[:, ::-1])
                 sq_col = np.ascontiguousarray(sq_col[:, ::-1])
+            if rng.random() < 0.25:
+                sq_rgb = np.ascontiguousarray(sq_rgb[::-1, :])
+                sq_dmg = np.ascontiguousarray(sq_dmg[::-1, :])
+                sq_wet = np.ascontiguousarray(sq_wet[::-1, :])
+                sq_col = np.ascontiguousarray(sq_col[::-1, :])
+            if defects_dict.get("wet") == "present" and rng.random() < 0.35:
+                # Extra 90/270-deg rotation diversity for real wet boxes (water wicks from any edge/orientation)
+                k_rot = int(rng.choice([1, 3]))
+                sq_rgb = np.ascontiguousarray(np.rot90(sq_rgb, k_rot))
+                sq_dmg = np.ascontiguousarray(np.rot90(sq_dmg, k_rot))
+                sq_wet = np.ascontiguousarray(np.rot90(sq_wet, k_rot))
+                sq_col = np.ascontiguousarray(np.rot90(sq_col, k_rot))
             if rng.random() < 0.65:
                 angle = float(rng.uniform(-12.0, 12.0))
                 scale = float(rng.uniform(0.90, 1.10))
@@ -318,14 +362,16 @@ def compute_multitask_loss(
     else:
         loss_grade = out["grade_logits"].sum() * 0.0
 
-    # 2. Masked 7-class multi-label defect loss (unknown labels strictly masked out!)
+    # 2. Masked 7-class multi-label defect loss (extra specialist focus on wet & collapse!)
     dk = batch["defect_known"]
     dy = batch["defect_y"]
     if dk.sum() > 0:
         bce_d = F.binary_cross_entropy_with_logits(
             out["defect_logits"], dy, pos_weight=defect_pos_weight, reduction="none"
         )
-        loss_defect = (bce_d * dk).sum() / dk.sum().clamp(min=1.0)
+        ch_w = torch.tensor([2.4, 1.5, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=bce_d.dtype, device=bce_d.device).unsqueeze(0)
+        w_mask = dk * ch_w
+        loss_defect = (bce_d * w_mask).sum() / w_mask.sum().clamp(min=1.0)
     else:
         loss_defect = out["defect_logits"].sum() * 0.0
 
@@ -461,17 +507,19 @@ def train_variant(
     train_ds = ParcelInspectDataset(train_records, is_train=True, seed=seed)
     val_ds = ParcelInspectDataset(val_records, is_train=False, seed=seed)
 
-    # Class-balanced sampling across 4 severity levels + boosting rare wet/collapse positives
+    # Class-balanced sampling across 4 severity levels + strong real-wet oversampling (real wet >= 75% of wet positives!)
     grade_counts = Counter(r["grade_level"] for r in train_records if r["grade_level"] >= 0)
+    n_real_wet = sum(1 for r in train_records if (r.get("defects") or {}).get("wet") == "present")
+    wet_boost = min(14.0, max(5.0, 220.0 / max(1, n_real_wet)))
     sample_weights = []
     for r in train_records:
         g = r["grade_level"]
         w = 1.0 / max(1, grade_counts.get(g, 50)) if g >= 0 else 0.01
         d = r.get("defects") or {}
         if d.get("wet") == "present":
-            w *= 4.5
+            w *= wet_boost
         if d.get("collapse") == "present":
-            w *= 1.35
+            w *= 1.30
         sample_weights.append(w)
     sampler = WeightedRandomSampler(sample_weights, num_samples=len(train_records), replacement=True)
 
@@ -487,12 +535,15 @@ def train_variant(
     )
     gw = gw / gw.mean()
 
-    # Positive weights for 7 defects (capped cleanly at 5.0)
+    # Positive weights for 7 defects (balanced so real wet positives produce confident probabilities)
     pos_w = []
     for cname in DEFECT_NAMES:
+        if cname == "wet":
+            pos_w.append(4.0)
+            continue
         pos = sum(1 for r in train_records if (r.get("defects") or {}).get(cname) == "present")
         neg = sum(1 for r in train_records if (r.get("defects") or {}).get(cname) == "absent")
-        pos_w.append(min(5.0, max(1.0, math.sqrt(max(1, neg) / max(1, pos)))))
+        pos_w.append(min(4.5, max(1.0, math.sqrt(max(1, neg) / max(1, pos)))))
     defect_pw = torch.tensor(pos_w, dtype=torch.float32, device=device)
 
     model = BoxInspectNet(pretrained=True, use_prior=use_prior, use_coral=use_coral, dropout=0.28).to(device)
@@ -530,9 +581,14 @@ def train_variant(
 
         if epoch >= 6 and (epoch % 2 == 0 or epoch == epochs):
             ev = evaluate_model(model, val_loader, device)
-            # Composite validation selection metric (strictly on val!)
+            # Composite validation selection metric (use threshold-free wet_auc so real wet separation drives selection!)
             col_f1 = (ev["defects"].get("collapse") or {}).get("f1") or 0.0
-            score = 0.45 * ev["qwk"] + 0.25 * ev["macro_f1"] + 0.20 * ev["binary_auc"] + 0.10 * col_f1
+            wet_info = ev["defects"].get("wet") or {}
+            wet_auc = wet_info.get("auc") or 0.5
+            if (wet_info.get("pos") or 0) >= 5:
+                score = 0.36 * ev["qwk"] + 0.20 * ev["macro_f1"] + 0.18 * ev["binary_auc"] + 0.10 * col_f1 + 0.16 * wet_auc
+            else:
+                score = 0.45 * ev["qwk"] + 0.25 * ev["macro_f1"] + 0.20 * ev["binary_auc"] + 0.10 * col_f1
             if score > best_score:
                 best_score = score
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -582,7 +638,7 @@ def export_box_inspect_onnx(model: BoxInspectNet, onnx_path: Path) -> dict:
     if size_bytes >= 50_000_000:
         raise RuntimeError(f"ONNX file exceeds 50 MB limit: {size_bytes}")
     return {
-        "path": str(onnx_path.relative_to(ROOT)),
+        "path": str(onnx_path.resolve().relative_to(ROOT.resolve())),
         "bytes": size_bytes,
         "sha256": hashlib.sha256(onnx_path.read_bytes()).hexdigest(),
     }
@@ -605,8 +661,14 @@ def main() -> None:
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     train_records = manifest["train"]
     val_records = manifest["val"]
+    val_sel_records = list(val_records) + list(manifest.get("val_wet", []))
     test_records = manifest["test"]
-    print(f"Records: train={len(train_records)}, val={len(val_records)}, test={len(test_records)}", flush=True)
+    test_wet_records = manifest.get("test_real_wet", [])
+    print(
+        f"Records: train={len(train_records)}, val={len(val_records)} (+{len(manifest.get('val_wet', []))} real-wet val), "
+        f"test={len(test_records)} (+{len(test_wet_records)} real-wet holdout)",
+        flush=True,
+    )
 
     variants = [
         ("rgb_ce_baseline", False, False),
@@ -618,13 +680,18 @@ def main() -> None:
     full_model = None
     val_loader = DataLoader(ParcelInspectDataset(val_records, is_train=False), batch_size=32, shuffle=False)
     test_loader = DataLoader(ParcelInspectDataset(test_records, is_train=False), batch_size=32, shuffle=False)
+    test_wet_loader = (
+        DataLoader(ParcelInspectDataset(test_wet_records, is_train=False), batch_size=32, shuffle=False)
+        if test_wet_records
+        else None
+    )
 
     for vname, use_prior, use_coral in variants:
         print(f"\n=== Training variant: {vname} (prior={use_prior}, coral={use_coral}) ===", flush=True)
         model, info = train_variant(
             vname,
             train_records,
-            val_records,
+            val_sel_records,
             use_prior=use_prior,
             use_coral=use_coral,
             epochs=args.epochs,
@@ -639,10 +706,14 @@ def main() -> None:
         ev_test = evaluate_model(model, test_loader, device)
         info["val_final"] = {k: v for k, v in ev_val.items() if k != "raw"}
         info["test_ablation"] = {k: v for k, v in ev_test.items() if k != "raw"}
+        if test_wet_loader is not None:
+            ev_tw = evaluate_model(model, test_wet_loader, device)
+            info["test_real_wet_raw"] = (ev_tw.get("defects") or {}).get("wet")
         ablation_results.append(info)
         print(
             f"  -> {vname} TEST: QWK={info['test_ablation']['qwk']} Macro-F1={info['test_ablation']['macro_f1']} "
-            f"Acc={info['test_ablation']['accuracy']} BinAUC={info['test_ablation']['binary_auc']}",
+            f"Acc={info['test_ablation']['accuracy']} BinAUC={info['test_ablation']['binary_auc']}"
+            + (f" RealWetAUC={info.get('test_real_wet_raw', {}).get('auc')}" if test_wet_loader else ""),
             flush=True,
         )
         if vname == "box_inspect_v2_full":

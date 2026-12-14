@@ -94,7 +94,7 @@ def main() -> None:
         "seg_map50": round(float(metrics.seg.map50), 5),
         "seg_map50_95": round(float(metrics.seg.map), 5),
         "best_pt": str(best_pt.relative_to(ROOT)),
-        "onnx_path": str(args.out_onnx.relative_to(ROOT)),
+        "onnx_path": str(args.out_onnx.resolve().relative_to(ROOT.resolve())),
         "onnx_bytes": size_bytes,
         "onnx_sha256": sha,
     }

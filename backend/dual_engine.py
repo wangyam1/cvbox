@@ -373,7 +373,18 @@ def analyze_parcel_v2(
     )
     parcel_mask, dmg_indexed, parcel_index = select_parcel_and_damage_masks(raw_labels, full_masks, conf_list)
     solid_parcel = _solid_parcel_domain(parcel_mask, h, w) if parcel_mask is not None else None
-    area_grade = grade_masks(solid_parcel, (m for _, m in dmg_indexed))
+    # Edge/top rip-offs (e.g. torn open carton flap) can sit partly outside the intact parcel silhouette;
+    # include any damage mask touching the slightly dilated parcel domain so damage_percent isn't clipped away.
+    effective_parcel = solid_parcel
+    if solid_parcel is not None and dmg_indexed:
+        dilated_parcel = _solid_parcel_domain(parcel_mask, h, w, dilate_frac=0.04)
+        touching_union = np.zeros((h, w), dtype=bool)
+        for _, dm in dmg_indexed:
+            if np.any(dm & dilated_parcel):
+                touching_union |= dm
+        if np.any(touching_union):
+            effective_parcel = solid_parcel | touching_union
+    area_grade = grade_masks(effective_parcel, (m for _, m in dmg_indexed))
     seg_area_ratio = (area_grade.damage_pixels / area_grade.parcel_pixels) if (area_grade.status == "ok" and area_grade.parcel_pixels) else 0.0
 
     # 2. BoxInspectNet multi-task engine (parcel crop or whole-image letterbox fallback)
@@ -391,8 +402,6 @@ def analyze_parcel_v2(
         seg_area_ratio=seg_area_ratio,
         calibration=cal,
     )
-    is_damaged = damage_score >= bin_thresh
-
     # 4. 7-class multi-label DL defects
     defect_flags: dict[str, tuple[bool, float]] = {}
     defect_scores: dict[str, float] = {}
@@ -409,7 +418,11 @@ def analyze_parcel_v2(
     wet_fired, wet_prob = defect_flags["wet"]
     col_fired, col_prob = defect_flags["collapse"]
 
-    # 5. 4-level CORAL severity grade decision (exact same frozen binary_threshold gate as offline eval)
+    # Unified binary damage gate (exact parity with scripts/calibrate_and_eval_v2.py):
+    # a parcel with verified high-confidence moisture damage is damaged even without structural holes.
+    is_damaged = (damage_score >= bin_thresh) or bool(wet_fired)
+
+    # 5. 4-level CORAL severity grade decision (exact same frozen gate as offline eval)
     pred_grade_idx = predict_coral_grade(
         cum_probs,
         is_damaged=bool(is_damaged),

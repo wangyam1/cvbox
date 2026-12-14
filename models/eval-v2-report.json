@@ -1,30 +1,30 @@
 {
   "schema": "cvbox-eval-v2-report",
-  "created_at": "2026-12-14T18:28:02.194420+00:00",
+  "created_at": "2026-12-14T21:03:33.057257+00:00",
   "models": {
     "seg_name": "cvbox-seg-v2-416.onnx",
     "seg_mb": 11.01,
     "inspect_name": "cvbox-inspect-v2-224.onnx",
-    "inspect_mb": 6.74
+    "inspect_mb": 7.46
   },
   "binary_strict85": {
     "samples": 85,
     "positives": 51,
     "negatives": 34,
-    "auc": 0.916955,
-    "pr_auc": 0.941181,
+    "auc": 0.945213,
+    "pr_auc": 0.962592,
     "auc_ci95": [
-      0.856686,
-      0.967532
+      0.897998,
+      0.979847
     ],
-    "threshold": 0.61,
-    "accuracy": 0.8588,
-    "precision": 0.8824,
-    "recall": 0.8824,
-    "f1": 0.8824,
-    "tp": 45,
+    "threshold": 0.47,
+    "accuracy": 0.9059,
+    "precision": 0.8909,
+    "recall": 0.9608,
+    "f1": 0.9245,
+    "tp": 49,
     "fp": 6,
-    "fn": 6,
+    "fn": 2,
     "tn": 28,
     "roc_points": [
       {
@@ -100,80 +100,80 @@
         "tpr": 0.3529
       },
       {
-        "fpr": 0.0294,
-        "tpr": 0.3529
-      },
-      {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.3725
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.3922
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.4118
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.4314
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.451
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.4706
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.4902
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.5098
       },
       {
-        "fpr": 0.0294,
-        "tpr": 0.549
+        "fpr": 0.0,
+        "tpr": 0.5294
+      },
+      {
+        "fpr": 0.0,
+        "tpr": 0.5686
       },
       {
         "fpr": 0.0294,
         "tpr": 0.5686
       },
       {
-        "fpr": 0.0588,
-        "tpr": 0.5686
-      },
-      {
-        "fpr": 0.0588,
+        "fpr": 0.0294,
         "tpr": 0.5882
       },
       {
-        "fpr": 0.0882,
-        "tpr": 0.5882
-      },
-      {
-        "fpr": 0.0882,
+        "fpr": 0.0294,
         "tpr": 0.6078
       },
       {
-        "fpr": 0.0882,
+        "fpr": 0.0294,
         "tpr": 0.6275
       },
       {
-        "fpr": 0.0882,
+        "fpr": 0.0294,
         "tpr": 0.6471
       },
       {
-        "fpr": 0.0882,
+        "fpr": 0.0294,
         "tpr": 0.6667
       },
       {
-        "fpr": 0.0882,
+        "fpr": 0.0294,
         "tpr": 0.6863
+      },
+      {
+        "fpr": 0.0588,
+        "tpr": 0.6863
+      },
+      {
+        "fpr": 0.0588,
+        "tpr": 0.7059
       },
       {
         "fpr": 0.0882,
@@ -188,8 +188,8 @@
         "tpr": 0.7451
       },
       {
-        "fpr": 0.1176,
-        "tpr": 0.7647
+        "fpr": 0.0882,
+        "tpr": 0.7843
       },
       {
         "fpr": 0.1176,
@@ -200,96 +200,96 @@
         "tpr": 0.8039
       },
       {
-        "fpr": 0.1176,
+        "fpr": 0.1471,
+        "tpr": 0.8039
+      },
+      {
+        "fpr": 0.1471,
         "tpr": 0.8235
       },
       {
-        "fpr": 0.1176,
+        "fpr": 0.1765,
+        "tpr": 0.8235
+      },
+      {
+        "fpr": 0.1765,
         "tpr": 0.8431
       },
       {
-        "fpr": 0.1176,
+        "fpr": 0.1765,
         "tpr": 0.8627
-      },
-      {
-        "fpr": 0.1471,
-        "tpr": 0.8627
-      },
-      {
-        "fpr": 0.1471,
-        "tpr": 0.8824
       },
       {
         "fpr": 0.1765,
         "tpr": 0.8824
       },
       {
-        "fpr": 0.2059,
-        "tpr": 0.8824
-      },
-      {
-        "fpr": 0.2059,
+        "fpr": 0.1765,
         "tpr": 0.902
       },
       {
-        "fpr": 0.2059,
+        "fpr": 0.1765,
         "tpr": 0.9216
+      },
+      {
+        "fpr": 0.1765,
+        "tpr": 0.9412
+      },
+      {
+        "fpr": 0.1765,
+        "tpr": 0.9608
       },
       {
         "fpr": 0.2353,
-        "tpr": 0.9216
+        "tpr": 0.9608
+      },
+      {
+        "fpr": 0.2647,
+        "tpr": 0.9608
       },
       {
         "fpr": 0.2941,
-        "tpr": 0.9216
+        "tpr": 0.9608
+      },
+      {
+        "fpr": 0.2941,
+        "tpr": 0.9804
       },
       {
         "fpr": 0.3235,
-        "tpr": 0.9216
+        "tpr": 0.9804
       },
       {
         "fpr": 0.3529,
-        "tpr": 0.9216
-      },
-      {
-        "fpr": 0.3529,
-        "tpr": 0.9412
+        "tpr": 0.9804
       },
       {
         "fpr": 0.3824,
-        "tpr": 0.9412
+        "tpr": 0.9804
       },
       {
         "fpr": 0.4118,
-        "tpr": 0.9412
+        "tpr": 0.9804
       },
       {
         "fpr": 0.4118,
-        "tpr": 0.9608
+        "tpr": 1.0
       },
       {
         "fpr": 0.4412,
-        "tpr": 0.9608
+        "tpr": 1.0
       },
       {
         "fpr": 0.4706,
-        "tpr": 0.9608
+        "tpr": 1.0
       },
       {
         "fpr": 0.5,
-        "tpr": 0.9608
+        "tpr": 1.0
       },
       {
         "fpr": 0.5294,
-        "tpr": 0.9608
-      },
-      {
-        "fpr": 0.5588,
-        "tpr": 0.9608
-      },
-      {
-        "fpr": 0.5588,
-        "tpr": 0.9804
+        "tpr": 1.0
       },
       {
         "fpr": 0.5882,
@@ -707,42 +707,42 @@
   },
   "grading_test": {
     "samples": 80,
-    "qwk": 0.7641,
-    "macro_f1": 0.4684,
-    "accuracy": 0.65,
+    "qwk": 0.835,
+    "macro_f1": 0.5516,
+    "accuracy": 0.7125,
     "confusion_matrix": [
       [
         28,
-        0,
-        6,
+        1,
+        5,
         0
       ],
       [
-        2,
         0,
-        3,
-        0
-      ],
-      [
-        2,
         0,
-        18,
-        5
+        4,
+        1
       ],
       [
         0,
+        2,
+        14,
+        9
+      ],
+      [
         0,
-        10,
-        6
+        0,
+        1,
+        15
       ]
     ],
     "per_class": {
       "0": {
         "label": "完好",
         "support": 34,
-        "precision": 0.875,
+        "precision": 1.0,
         "recall": 0.8235,
-        "f1": 0.8485
+        "f1": 0.9032
       },
       "1": {
         "label": "轻度",
@@ -754,16 +754,16 @@
       "2": {
         "label": "中度",
         "support": 25,
-        "precision": 0.4865,
-        "recall": 0.72,
-        "f1": 0.5806
+        "precision": 0.5833,
+        "recall": 0.56,
+        "f1": 0.5714
       },
       "3": {
         "label": "重度",
         "support": 16,
-        "precision": 0.5455,
-        "recall": 0.375,
-        "f1": 0.4444
+        "precision": 0.6,
+        "recall": 0.9375,
+        "f1": 0.7317
       }
     },
     "min_class_support": 5,
@@ -773,45 +773,55 @@
     "collapse_real": {
       "positives": 34,
       "negatives": 51,
-      "threshold": 0.25,
-      "precision": 0.7436,
-      "recall": 0.8529,
-      "f1": 0.7945,
-      "auc": 0.9112,
+      "threshold": 0.64,
+      "precision": 0.6667,
+      "recall": 0.8824,
+      "f1": 0.7595,
+      "auc": 0.831,
       "status": "未达标"
     },
     "wet_real": {
+      "positives": 8,
+      "negatives": 106,
+      "threshold": 0.58,
+      "precision": 0.2,
+      "recall": 0.125,
+      "f1": 0.1538,
+      "auc": 0.6757,
+      "status": "待验证"
+    },
+    "wet_real_strict85_only": {
       "positives": 3,
       "negatives": 82,
-      "threshold": 0.45,
+      "threshold": 0.58,
       "precision": 0.0,
       "recall": 0.0,
       "f1": 0.0,
-      "auc": 0.4593,
+      "auc": 0.5407,
       "status": "待验证"
     },
     "wet_stress_test": {
       "positives": 34,
       "negatives": 34,
-      "precision": 0.9655,
-      "recall": 0.8235,
-      "f1": 0.8889,
-      "auc": 0.9723,
-      "threshold": 0.45,
+      "precision": 1.0,
+      "recall": 0.2941,
+      "f1": 0.4545,
+      "auc": 0.7976,
+      "threshold": 0.58,
       "status": "对照压力测试（非真实集）"
     }
   },
   "overlay_eval": {
     "damaged_localized_images": 43,
-    "damaged_images_all_instances_covered": 2,
-    "damaged_images_any_instance_covered": 15,
-    "damaged_all_instances_rate": 0.0465,
-    "damaged_any_coverage_rate": 0.3488,
+    "damaged_images_all_instances_covered": 1,
+    "damaged_images_any_instance_covered": 14,
+    "damaged_all_instances_rate": 0.0233,
+    "damaged_any_coverage_rate": 0.3256,
     "total_gt_instances": 137,
-    "covered_gt_instances": 24,
-    "damaged_instance_coverage_rate": 0.1752,
+    "covered_gt_instances": 21,
+    "damaged_instance_coverage_rate": 0.1533,
     "seg_hit_images": 8,
-    "heatmap_fallback_images": 7,
+    "heatmap_fallback_images": 6,
     "intact_total": 34,
     "intact_false_overlay": 4,
     "intact_false_by_heatmap": 3,
@@ -840,11 +850,11 @@
       "use_prior": false,
       "use_coral": false,
       "use_heatmap": false,
-      "qwk": 0.7034,
+      "qwk": 0.6674,
       "delta_qwk": 0.0,
-      "macro_f1": 0.4913,
-      "accuracy": 0.55,
-      "binary_auc": 0.821,
+      "macro_f1": 0.6348,
+      "accuracy": 0.6625,
+      "binary_auc": 0.9118,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -853,11 +863,11 @@
       "use_prior": true,
       "use_coral": false,
       "use_heatmap": false,
-      "qwk": 0.664,
-      "delta_qwk": -0.0394,
-      "macro_f1": 0.5732,
-      "accuracy": 0.65,
-      "binary_auc": 0.8919,
+      "qwk": 0.721,
+      "delta_qwk": 0.0536,
+      "macro_f1": 0.4411,
+      "accuracy": 0.6,
+      "binary_auc": 0.8939,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -866,11 +876,11 @@
       "use_prior": true,
       "use_coral": true,
       "use_heatmap": false,
-      "qwk": 0.7251,
-      "delta_qwk": 0.0217,
-      "macro_f1": 0.4965,
-      "accuracy": 0.6,
-      "binary_auc": 0.9226,
+      "qwk": 0.8017,
+      "delta_qwk": 0.1343,
+      "macro_f1": 0.4771,
+      "accuracy": 0.625,
+      "binary_auc": 0.9329,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -879,30 +889,30 @@
       "use_prior": true,
       "use_coral": true,
       "use_heatmap": true,
-      "qwk": 0.7641,
-      "delta_qwk": 0.0607,
-      "macro_f1": 0.4684,
-      "accuracy": 0.65,
-      "binary_auc": 0.916955,
-      "overlay_note": "+10 正确覆盖实例 / +3 完好误覆"
+      "qwk": 0.835,
+      "delta_qwk": 0.1676,
+      "macro_f1": 0.5516,
+      "accuracy": 0.7125,
+      "binary_auc": 0.945213,
+      "overlay_note": "+7 正确覆盖实例 / +3 完好误覆"
     }
   ],
   "cpu_benchmark": {
     "schema": "cvbox-cpu-benchmark-v2",
-    "created_at": "2026-12-14T17:47:39.370131+00:00",
+    "created_at": "2026-12-14T21:03:49.291972+00:00",
     "cpu_name": "Apple M5",
     "os": "Darwin 25.5.0 (arm64)",
     "threads": 4,
     "resolution": "416x416 seg + 224x224 inspect",
     "warmup_runs": 30,
     "timed_runs": 200,
-    "p50_ms": 67.89,
-    "p95_ms": 107.73,
-    "mean_ms": 64.63,
-    "seg_p50_ms": 8.73,
-    "prior_p50_ms": 3.58,
-    "inspect_p50_ms": 2.17,
-    "overlay_p50_ms": 27.44,
+    "p50_ms": 69.16,
+    "p95_ms": 112.21,
+    "mean_ms": 67.58,
+    "seg_p50_ms": 8.75,
+    "prior_p50_ms": 3.83,
+    "inspect_p50_ms": 2.08,
+    "overlay_p50_ms": 28.25,
     "meets_250ms_p95": true,
     "i5_1240p_status": "兼容架构（纯CPU ONNX opset17 / 4线程P-Core），i5-1240P实机待验证"
   }

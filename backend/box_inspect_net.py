@@ -187,16 +187,30 @@ class BoxInspectNet(nn.Module):
             self.prior_encoder = None
 
         embed_dim = 256
+        # Dual Avg+Max spatial pooling preserves localized water stains / tears that GAP alone dilutes
         self.neck = nn.Sequential(
-            nn.Linear(c4 + c5, embed_dim),
+            nn.Linear((c4 + c5) * 2, embed_dim),
             nn.LayerNorm(embed_dim),
             nn.SiLU(inplace=True),
             nn.Dropout(dropout),
         )
 
+        # Direct multi-scale physics-prior readout for moisture/crease specialist heads (when use_prior=True)
+        if use_prior:
+            self.prior_readout = nn.Sequential(
+                nn.Linear((24 + 48 + 96) * 2, 64),
+                nn.LayerNorm(64),
+                nn.SiLU(inplace=True),
+                nn.Dropout(dropout * 0.5),
+            )
+            defect_in = embed_dim + 64
+        else:
+            self.prior_readout = None
+            defect_in = embed_dim
+
         # 7-class multi-label defect concept head (runs before Concept-Residual CORAL head)
         self.defect_head = nn.Sequential(
-            nn.Linear(embed_dim, 128),
+            nn.Linear(defect_in, 128),
             nn.SiLU(inplace=True),
             nn.Dropout(dropout * 0.5),
             nn.Linear(128, num_defects),
@@ -222,17 +236,33 @@ class BoxInspectNet(nn.Module):
 
     def forward(self, rgb: torch.Tensor, prior: torch.Tensor) -> dict[str, torch.Tensor]:
         f3, f4, f5 = self.backbone(rgb)
+        p3 = p4 = p5 = None
         if self.use_prior and self.prior_encoder is not None:
             p3, p4, p5 = self.prior_encoder(prior)
             f3 = self.fuse3(f3, p3)
             f4 = self.fuse4(f4, p4)
             f5 = self.fuse5(f5, p5)
 
-        g4 = f4.mean(dim=(2, 3))
-        g5 = f5.mean(dim=(2, 3))
-        embed = self.neck(torch.cat([g4, g5], dim=1))
+        g4_avg = f4.mean(dim=(2, 3))
+        g4_max = f4.amax(dim=(2, 3))
+        g5_avg = f5.mean(dim=(2, 3))
+        g5_max = f5.amax(dim=(2, 3))
+        embed = self.neck(torch.cat([g4_avg, g4_max, g5_avg, g5_max], dim=1))
 
-        defect_logits = self.defect_head(embed)
+        if self.use_prior and self.prior_readout is not None and p3 is not None and p4 is not None and p5 is not None:
+            pr_vec = torch.cat(
+                [
+                    p3.mean(dim=(2, 3)), p3.amax(dim=(2, 3)),
+                    p4.mean(dim=(2, 3)), p4.amax(dim=(2, 3)),
+                    p5.mean(dim=(2, 3)), p5.amax(dim=(2, 3)),
+                ],
+                dim=1,
+            )
+            defect_feat = torch.cat([embed, self.prior_readout(pr_vec)], dim=1)
+        else:
+            defect_feat = embed
+
+        defect_logits = self.defect_head(defect_feat)
         defect_probs = torch.sigmoid(defect_logits)
 
         if self.use_coral and self.coral_head is not None:

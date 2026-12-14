@@ -1,8 +1,10 @@
-"""Physically-grounded synthetic dampness (wet) and structural crush (collapse) generator.
+"""Physically-grounded synthetic dampness (wet), structural crush (collapse), and
+hard-negative shadow decoy generator.
 
 STRICT RULE: Used ONLY on training split samples (never val/test/strict-85).
-Produces both realistic augmented RGB images and exact pixel-level ground-truth masks
-for joint segmentation and BoxInspectNet spatial heatmap supervision.
+Produces realistic augmented RGB images across 5 real-world moisture patterns
+(edge/bottom wicking, diffuse rain soaking, corner/seam seepage, splash clusters,
+and fractal capillary stains) plus exact pixel-level ground-truth masks.
 """
 
 from __future__ import annotations
@@ -11,50 +13,139 @@ import cv2
 import numpy as np
 
 
-def _irregular_blob_mask(
-    h: int,
-    w: int,
-    parcel_mask: np.ndarray | None,
-    rng: np.random.Generator,
-    area_frac_range: tuple[float, float] = (0.04, 0.24),
-) -> np.ndarray:
-    """Create a realistic organic irregular blob confined to parcel_mask (if available)."""
+def _fractal_noise(h: int, w: int, rng: np.random.Generator, octaves: tuple[int, ...] = (6, 14, 32)) -> np.ndarray:
+    """Fast multi-octave smooth value noise in [0, 1] for realistic capillary absorption fronts."""
+    acc = np.zeros((h, w), dtype=np.float32)
+    weight = 1.0
+    total_w = 0.0
+    for grid in octaves:
+        gh = max(3, int(round(grid * h / max(h, w))))
+        gw = max(3, int(round(grid * w / max(h, w))))
+        coarse = rng.uniform(0.0, 1.0, size=(gh, gw)).astype(np.float32)
+        up = cv2.resize(coarse, (w, h), interpolation=cv2.INTER_CUBIC)
+        acc += weight * up
+        total_w += weight
+        weight *= 0.55
+    acc /= max(1e-6, total_w)
+    mn, mx = float(acc.min()), float(acc.max())
+    if mx - mn > 1e-5:
+        acc = (acc - mn) / (mx - mn)
+    return np.clip(acc, 0.0, 1.0)
+
+
+def _parcel_bounds(h: int, w: int, parcel_mask: np.ndarray | None) -> tuple[int, int, int, int, np.ndarray]:
     if parcel_mask is not None and parcel_mask.shape == (h, w) and np.any(parcel_mask):
         ys, xs = np.nonzero(parcel_mask)
-        bx1, bx2 = int(xs.min()), int(xs.max())
-        by1, by2 = int(ys.min()), int(ys.max())
-        parcel_area = max(1, int(parcel_mask.sum()))
-    else:
-        bx1, bx2 = int(w * 0.12), int(w * 0.88)
-        by1, by2 = int(h * 0.12), int(h * 0.88)
-        parcel_area = max(1, (bx2 - bx1) * (by2 - by1))
+        return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1, parcel_mask.astype(bool)
+    bx1, bx2 = int(w * 0.08), int(w * 0.92)
+    by1, by2 = int(h * 0.08), int(h * 0.92)
+    dom = np.zeros((h, w), dtype=bool)
+    dom[by1:by2, bx1:bx2] = True
+    return bx1, by1, bx2, by2, dom
 
+
+def _wet_mask_edge_wick(h: int, w: int, parcel_mask: np.ndarray | None, rng: np.random.Generator) -> np.ndarray:
+    """Bottom-up, side, or top edge capillary water wicking (e.g. box placed on wet floor)."""
+    bx1, by1, bx2, by2, dom = _parcel_bounds(h, w, parcel_mask)
     bw, bh = max(16, bx2 - bx1), max(16, by2 - by1)
-    # Center biased toward interior or bottom/side edge (realistic wicking / stacking)
-    cx = int(rng.uniform(bx1 + bw * 0.18, bx2 - bw * 0.18))
-    cy = int(rng.uniform(by1 + bh * 0.18, by2 - bh * 0.18))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx = (xx - bx1) / bw
+    ny = (yy - by1) / bh
+    side = str(rng.choice(["bottom", "bottom", "left", "right", "top"]))
+    depth = float(rng.uniform(0.22, 0.62))
+    tilt = float(rng.uniform(-0.22, 0.22))
+    noise = _fractal_noise(h, w, rng, octaves=(5, 13, 28))
+    if side == "bottom":
+        coord = 1.0 - ny + tilt * (nx - 0.5)
+    elif side == "top":
+        coord = ny + tilt * (nx - 0.5)
+    elif side == "left":
+        coord = nx + tilt * (ny - 0.5)
+    else:
+        coord = 1.0 - nx + tilt * (ny - 0.5)
+    # Jagged capillary wicking boundary
+    wet = (coord + (noise - 0.5) * 0.38) < depth
+    return wet & dom
 
-    target_area = parcel_area * rng.uniform(*area_frac_range)
-    base_r = max(10.0, np.sqrt(target_area / np.pi))
-    rx = base_r * rng.uniform(0.75, 1.45)
-    ry = base_r * rng.uniform(0.70, 1.40)
 
-    # Irregular polygon via harmonic angular perturbation
-    n_pts = 24
-    angles = np.linspace(0, 2 * np.pi, n_pts, endpoint=False)
-    harm = (
-        1.0
-        + rng.uniform(0.08, 0.25) * np.sin(2 * angles + rng.uniform(0, 6.28))
-        + rng.uniform(0.05, 0.20) * np.cos(3 * angles + rng.uniform(0, 6.28))
-        + rng.uniform(0.03, 0.14) * np.sin(5 * angles + rng.uniform(0, 6.28))
-    )
-    pts = np.stack([cx + rx * harm * np.cos(angles), cy + ry * harm * np.sin(angles)], axis=1)
-    pts = np.round(pts).astype(np.int32)
-    mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.fillPoly(mask, [pts], 255)
-    if parcel_mask is not None and parcel_mask.shape == (h, w):
-        mask = cv2.bitwise_and(mask, (parcel_mask.astype(np.uint8) * 255))
-    return mask > 0
+def _wet_mask_diffuse_soak(h: int, w: int, parcel_mask: np.ndarray | None, rng: np.random.Generator) -> np.ndarray:
+    """Broad irregular rain-soaked / soggy region covering 22%-68% of box face."""
+    _, _, _, _, dom = _parcel_bounds(h, w, parcel_mask)
+    noise = _fractal_noise(h, w, rng, octaves=(4, 10, 24))
+    # Bias spatial gradient slightly toward one side/corner so it reads naturally
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ang = float(rng.uniform(0, 2 * np.pi))
+    grad = ((xx / max(1, w) - 0.5) * np.cos(ang) + (yy / max(1, h) - 0.5) * np.sin(ang)) * float(rng.uniform(0.25, 0.65))
+    field = noise + grad
+    vals = field[dom]
+    if vals.size < 64:
+        return np.zeros((h, w), dtype=bool)
+    cov = float(rng.uniform(0.24, 0.66))
+    thresh = float(np.percentile(vals, (1.0 - cov) * 100.0))
+    return (field >= thresh) & dom
+
+
+def _wet_mask_corner_seam(h: int, w: int, parcel_mask: np.ndarray | None, rng: np.random.Generator) -> np.ndarray:
+    """Water penetrating box corner or tape seam and bleeding outward."""
+    bx1, by1, bx2, by2, dom = _parcel_bounds(h, w, parcel_mask)
+    bw, bh = max(16, bx2 - bx1), max(16, by2 - by1)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    noise = _fractal_noise(h, w, rng, octaves=(6, 16, 32))
+    if rng.random() < 0.6:
+        # 1 or 2 corners soaked
+        mask = np.zeros((h, w), dtype=bool)
+        corners = [(bx1, by1), (bx2, by1), (bx1, by2), (bx2, by2)]
+        chosen = rng.choice(len(corners), size=int(rng.choice([1, 2])), replace=False)
+        for ci in chosen:
+            cx, cy = corners[int(ci)]
+            rx = bw * float(rng.uniform(0.28, 0.58))
+            ry = bh * float(rng.uniform(0.28, 0.58))
+            dist = np.sqrt(((xx - cx) / max(8.0, rx)) ** 2 + ((yy - cy) / max(8.0, ry)) ** 2)
+            mask |= (dist + (noise - 0.5) * 0.55) < 1.0
+        return mask & dom
+    # Center tape seam seepage
+    horiz = rng.random() < 0.5
+    if horiz:
+        cy = by1 + bh * float(rng.uniform(0.35, 0.65))
+        half_t = bh * float(rng.uniform(0.08, 0.22))
+        dist = np.abs(yy - cy) / max(6.0, half_t)
+    else:
+        cx = bx1 + bw * float(rng.uniform(0.35, 0.65))
+        half_t = bw * float(rng.uniform(0.08, 0.22))
+        dist = np.abs(xx - cx) / max(6.0, half_t)
+    return ((dist + (noise - 0.5) * 0.85) < 1.0) & dom
+
+
+def _wet_mask_splash_cluster(h: int, w: int, parcel_mask: np.ndarray | None, rng: np.random.Generator) -> np.ndarray:
+    """Cluster of 4-12 irregular raindrop splashes & merged dark puddles."""
+    bx1, by1, bx2, by2, dom = _parcel_bounds(h, w, parcel_mask)
+    bw, bh = max(16, bx2 - bx1), max(16, by2 - by1)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    noise = _fractal_noise(h, w, rng, octaves=(8, 20, 40))
+    n_drops = int(rng.integers(4, 12))
+    mask = np.zeros((h, w), dtype=bool)
+    for _ in range(n_drops):
+        cx = rng.uniform(bx1 + bw * 0.08, bx2 - bw * 0.08)
+        cy = rng.uniform(by1 + bh * 0.08, by2 - bh * 0.08)
+        rx = bw * float(rng.uniform(0.04, 0.16))
+        ry = bh * float(rng.uniform(0.04, 0.16))
+        dist = np.sqrt(((xx - cx) / max(4.0, rx)) ** 2 + ((yy - cy) / max(4.0, ry)) ** 2)
+        mask |= (dist + (noise - 0.5) * 0.65) < 1.0
+    return mask & dom
+
+
+def _wet_mask_fractal_stain(h: int, w: int, parcel_mask: np.ndarray | None, rng: np.random.Generator) -> np.ndarray:
+    """Organic fractal-boundary irregular stain (replaces simplistic smooth oval)."""
+    bx1, by1, bx2, by2, dom = _parcel_bounds(h, w, parcel_mask)
+    bw, bh = max(16, bx2 - bx1), max(16, by2 - by1)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    noise = _fractal_noise(h, w, rng, octaves=(6, 16, 36))
+    cx = rng.uniform(bx1 + bw * 0.15, bx2 - bw * 0.15)
+    cy = rng.uniform(by1 + bh * 0.15, by2 - bh * 0.15)
+    rx = bw * float(rng.uniform(0.16, 0.36))
+    ry = bh * float(rng.uniform(0.16, 0.36))
+    dist = np.sqrt(((xx - cx) / max(8.0, rx)) ** 2 + ((yy - cy) / max(8.0, ry)) ** 2)
+    return ((dist + (noise - 0.5) * 0.85) < 1.0) & dom
 
 
 def synthesize_wet_stain(
@@ -63,49 +154,106 @@ def synthesize_wet_stain(
     rng: np.random.Generator,
     *,
     num_patches: int | None = None,
+    mode: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Synthesize realistic capillary water absorption stains on cardboard.
+    """Synthesize physically-diverse wet corrugated cardboard absorption across 5 real modes.
 
-    Optical physics of wet corrugated kraft cardboard:
-      1. Refractive index matching inside wet paper fibers reduces diffuse reflectance -> L* drops 22-44%.
-      2. Slight warm-dark chroma shift (higher saturation, slightly warmer a*/b*).
-      3. Subtle micro-texture smoothing + capillary tideline ring along absorption boundary.
+    Optical & mechanical physics of wet kraft cardboard:
+      1. Water fills air gaps between cellulose fibers -> refractive index matching drops L* by 20-48%.
+      2. Warm-brown chroma deepens (positive LAB a*/b* shift, higher HSV saturation).
+      3. Capillary tideline dark rim along drying front + multi-scale internal saturation mottling.
+      4. Mild fiber softening + optional subtle damp sheen & micro-buckling wrinkle warp.
     """
     h, w = rgb.shape[:2]
-    n_patches = num_patches or int(rng.choice([1, 1, 2]))
-    combined = np.zeros((h, w), dtype=bool)
-    for _ in range(n_patches):
-        combined |= _irregular_blob_mask(h, w, parcel_mask, rng, area_frac_range=(0.05, 0.25))
+    if mode is None:
+        if num_patches is not None:
+            mode = "fractal_stain"
+        else:
+            mode = str(rng.choice(
+                ["edge_wick", "diffuse_soak", "corner_seam", "splash_cluster", "fractal_stain"],
+                p=[0.30, 0.25, 0.20, 0.15, 0.10],
+            ))
+
+    if mode == "edge_wick":
+        combined = _wet_mask_edge_wick(h, w, parcel_mask, rng)
+    elif mode == "diffuse_soak":
+        combined = _wet_mask_diffuse_soak(h, w, parcel_mask, rng)
+    elif mode == "corner_seam":
+        combined = _wet_mask_corner_seam(h, w, parcel_mask, rng)
+    elif mode == "splash_cluster":
+        combined = _wet_mask_splash_cluster(h, w, parcel_mask, rng)
+    else:
+        combined = _wet_mask_fractal_stain(h, w, parcel_mask, rng)
 
     if int(combined.sum()) < 64:
-        return rgb.copy(), combined
+        return rgb.copy(), np.zeros((h, w), dtype=bool)
 
-    # Soft absorption mask + capillary tideline ring
-    k_soft = max(9, (min(h, w) // 28) | 1)
+    # Soft capillary transition + multi-scale internal wetness mottling
+    k_soft = max(5, (min(h, w) // int(rng.integers(24, 52))) | 1)
     soft = cv2.GaussianBlur(combined.astype(np.float32), (k_soft, k_soft), 0)
-    # Multi-scale mottling inside the stain so it isn't a flat painted shape
-    noise_small = rng.uniform(0.78, 1.15, size=(max(8, h // 16), max(8, w // 16))).astype(np.float32)
-    mottle = cv2.resize(noise_small, (w, h), interpolation=cv2.INTER_CUBIC)
-    mottle = np.clip(mottle, 0.72, 1.18)
+    mottle = 0.68 + 0.52 * _fractal_noise(h, w, rng, octaves=(8, 22, 48))
     alpha = np.clip(soft * mottle, 0.0, 1.0)
 
-    # Capillary dark edge ring (tideline)
-    ring_raw = (soft > 0.15) & (soft < 0.65)
-    ring = cv2.GaussianBlur(ring_raw.astype(np.float32), (max(5, k_soft // 2 | 1), max(5, k_soft // 2 | 1)), 0)
+    # Capillary dark tideline ring along outer drying front (variable strength)
+    ring_raw = (soft > 0.12) & (soft < 0.58)
+    rk = max(3, (k_soft // 2) | 1)
+    ring = cv2.GaussianBlur(ring_raw.astype(np.float32), (rk, rk), 0)
+    ring_gain = float(rng.uniform(0.03, 0.11))
 
-    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
-    l_drop_frac = rng.uniform(0.24, 0.42)
-    lab[:, :, 0] = np.clip(lab[:, :, 0] * (1.0 - l_drop_frac * alpha - 0.09 * ring), 12.0, 255.0)
-    # Slightly richer warm-brown shift typical of wet kraft cardboard
-    lab[:, :, 1] = np.clip(lab[:, :, 1] + rng.uniform(1.5, 5.5) * alpha, 0.0, 255.0)
-    lab[:, :, 2] = np.clip(lab[:, :, 2] + rng.uniform(2.0, 8.0) * alpha, 0.0, 255.0)
+    # Optional subtle soggy fiber micro-warping on heavily soaked areas (40% prob)
+    base_rgb = rgb
+    if mode in ("edge_wick", "diffuse_soak", "corner_seam") and rng.random() < 0.45:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        wx = (_fractal_noise(h, w, rng, octaves=(6, 16)) - 0.5) * float(rng.uniform(3.0, 9.0)) * alpha
+        wy = (_fractal_noise(h, w, rng, octaves=(6, 16)) - 0.5) * float(rng.uniform(3.0, 9.0)) * alpha
+        base_rgb = cv2.remap(
+            rgb,
+            np.clip(xx + wx, 0, w - 1).astype(np.float32),
+            np.clip(yy + wy, 0, h - 1).astype(np.float32),
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+
+    lab = cv2.cvtColor(base_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    l_drop_frac = float(rng.uniform(0.20, 0.46))
+    lab[:, :, 0] = np.clip(lab[:, :, 0] * (1.0 - l_drop_frac * alpha - ring_gain * ring), 10.0, 255.0)
+    # Richer warm-brown shift of damp kraft cardboard (keeps chroma alive, unlike neutral shadow)
+    lab[:, :, 1] = np.clip(lab[:, :, 1] + float(rng.uniform(1.5, 6.5)) * alpha, 0.0, 255.0)
+    lab[:, :, 2] = np.clip(lab[:, :, 2] + float(rng.uniform(2.5, 10.0)) * alpha, 0.0, 255.0)
     out = cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
-    # Mildly damp fine grain texture inside stain
+    # Damp fiber softening + occasional subtle wet surface sheen
     blurred = cv2.GaussianBlur(out, (5, 5), 0)
-    blend = (alpha * 0.35)[:, :, None]
-    out = np.clip(out.astype(np.float32) * (1.0 - blend) + blurred.astype(np.float32) * blend, 0, 255).astype(np.uint8)
-    return out, combined
+    blend = (alpha * float(rng.uniform(0.18, 0.42)))[:, :, None]
+    out_f = out.astype(np.float32) * (1.0 - blend) + blurred.astype(np.float32) * blend
+    if rng.random() < 0.25:
+        sheen = np.clip((_fractal_noise(h, w, rng, octaves=(10, 26)) - 0.65) * 2.5, 0.0, 1.0) * alpha
+        out_f = np.clip(out_f + sheen[:, :, None] * float(rng.uniform(12.0, 26.0)), 0.0, 255.0)
+    return np.clip(out_f, 0, 255).astype(np.uint8), combined
+
+
+def synthesize_shadow_decoy(
+    rgb: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Hard-negative dry cast shadow augmentation (trains wet head NOT to confuse shadows with water).
+
+    A real cast shadow drops luminance smoothly along a geometric plane with slightly cooler/neutral
+    chroma shift (NO warm kraft darkening, NO mottled capillary tideline, NO fiber softening).
+    """
+    h, w = rgb.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ang = float(rng.uniform(0, 2 * np.pi))
+    proj = (xx / max(1, w) - 0.5) * np.cos(ang) + (yy / max(1, h) - 0.5) * np.sin(ang)
+    offset = float(rng.uniform(-0.35, 0.35))
+    sharpness = float(rng.uniform(5.0, 18.0))
+    shadow = 1.0 / (1.0 + np.exp(-sharpness * (proj - offset)))
+    drop = float(rng.uniform(0.18, 0.42))
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[:, :, 0] = np.clip(lab[:, :, 0] * (1.0 - drop * shadow), 10.0, 255.0)
+    # Cast shadows shift slightly cooler (lower b*) rather than warmer
+    lab[:, :, 2] = np.clip(lab[:, :, 2] - float(rng.uniform(1.0, 4.5)) * shadow, 0.0, 255.0)
+    return cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
 def synthesize_box_collapse(
@@ -115,13 +263,7 @@ def synthesize_box_collapse(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Synthesize localized structural crushing / denting / diagonal fold creases on a carton."""
     h, w = rgb.shape[:2]
-    if parcel_mask is not None and parcel_mask.shape == (h, w) and np.any(parcel_mask):
-        ys, xs = np.nonzero(parcel_mask)
-        bx1, bx2 = int(xs.min()), int(xs.max())
-        by1, by2 = int(ys.min()), int(ys.max())
-    else:
-        bx1, bx2 = int(w * 0.12), int(w * 0.88)
-        by1, by2 = int(h * 0.12), int(h * 0.88)
+    bx1, by1, bx2, by2, _ = _parcel_bounds(h, w, parcel_mask)
 
     bw, bh = max(24, bx2 - bx1), max(24, by2 - by1)
     cx = rng.uniform(bx1 + bw * 0.20, bx2 - bw * 0.20)

@@ -1,10 +1,11 @@
 {
   "schema": "cvbox-release-manifest-v2",
-  "version": "2.0.0",
-  "created_at": "2026-12-14T18:27:59.416402+00:00",
+  "version": "2.2.0",
+  "created_at": "2026-12-14T21:03:29.740597+00:00",
   "target_hardware": [
     "Apple Silicon (M-series) CPU",
-    "Intel Core i5-1240P (4P+8E, AVX2) CPU"
+    "Intel Core i5-1240P (4P+8E, AVX2) CPU",
+    "Intel Xeon Platinum 8255C CPU"
   ],
   "runtime": "onnxruntime CPUExecutionProvider (opset 17, zero PyTorch serve dependency)",
   "models": {
@@ -30,8 +31,8 @@
     },
     "inspect": {
       "filename": "cvbox-inspect-v2-224.onnx",
-      "bytes": 7063216,
-      "sha256": "ba52895e2cc93c41ecbd783ffdadd1e310909bf41a61a4b4ff10c63ed0fd443d",
+      "bytes": 7824437,
+      "sha256": "0f740b0c8cbbe3d31a097ae2ce1dc81089e5987ca1909f1bcffebe4fe7da47fb",
       "inputs": [
         {
           "name": "rgb",
@@ -54,8 +55,8 @@
           ],
           "dtype": "float32",
           "channels": [
-            "lab_lum_drop",
-            "chroma_shift",
+            "multiscale_lab_lum_drop",
+            "warm_kraft_wet_chroma",
             "sobel_crease",
             "spectral_dog_lap"
           ]
@@ -87,27 +88,27 @@
   },
   "calibration": {
     "fusion_weights": [
-      0.52395,
-      1.14243,
-      0.02412
+      0.50788,
+      1.43995,
+      0.0
     ],
-    "fusion_bias": -0.40735,
-    "fusion_temperature": 0.8592,
-    "binary_threshold": 0.61,
+    "fusion_bias": -1.33581,
+    "fusion_temperature": 0.9425,
+    "binary_threshold": 0.47,
     "seg_confidence": 0.15,
     "coral_cuts": [
-      0.35,
-      0.65,
-      2.532
+      0.8,
+      1.1,
+      2.393
     ],
     "defect_thresholds": {
-      "wet": 0.45,
-      "collapse": 0.25,
-      "tear": 0.29,
-      "hole": 0.55,
-      "corner": 0.28,
-      "open_seam": 0.25,
-      "abrasion": 0.57
+      "wet": 0.58,
+      "collapse": 0.64,
+      "tear": 0.38,
+      "hole": 0.68,
+      "corner": 0.45,
+      "open_seam": 0.39,
+      "abrasion": 0.67
     },
     "heatmap_thresholds": {
       "damage": {
@@ -119,12 +120,12 @@
         "min_area_ratio": 0.012
       },
       "collapse": {
-        "response_threshold": 0.61,
+        "response_threshold": 0.72,
         "min_area_ratio": 0.012
       }
     },
-    "val_binary_auc": 0.9278,
-    "val_binary_f1": 0.8941
+    "val_binary_auc": 0.909,
+    "val_binary_f1": 0.8791
   },
-  "training_data_version": "benchmark-v2 + damaged-pkg-v2 (strict anti-leakage SHA-256 + dHash<=8)"
+  "training_data_version": "benchmark-v2 + damaged-pkg-v2 + chanllon-corrugated + curated-open-wet-v3 (1,484 train, 26 real wet; strict SHA-256 + dHash<=8 zero-leakage)"
 }
