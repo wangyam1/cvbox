@@ -16,18 +16,19 @@ ROOT = Path(__file__).resolve().parent
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Start cvbox parcel inspection web platform.")
-    parser.add_argument("--host", default=os.environ.get("CVBOX_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("CVBOX_PORT", "5004")))
-    parser.add_argument("--reload", action="store_true")
-    args = parser.parse_args()
-
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
 
     from dotenv import load_dotenv
 
     load_dotenv(ROOT / ".env")
+
+    parser = argparse.ArgumentParser(description="Start cvbox parcel inspection web platform.")
+    parser.add_argument("--host", default=os.environ.get("CVBOX_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("CVBOX_PORT", "5004")))
+    parser.add_argument("--reload", action="store_true")
+    args = parser.parse_args()
+
     from backend.access import ensure_default_admin
     from backend.parcel_store import initialize, storage_backend
 

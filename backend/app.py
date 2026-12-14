@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime
@@ -47,7 +48,9 @@ app.include_router(generation_router)
 app.include_router(evaluation_router)
 app.include_router(feedback_router)
 app.include_router(curation_router)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])
+_raw_hosts = os.environ.get('CVBOX_ALLOWED_HOSTS', 'localhost,127.0.0.1,testserver')
+ALLOWED_HOSTS = [h.strip() for h in _raw_hosts.split(',') if h.strip()] or ['localhost', '127.0.0.1', 'testserver']
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 FRONTEND = ROOT / 'frontend'
 SAMPLES = ROOT / 'samples'
 DATABASE = ROOT / 'instance' / 'inspections.sqlite3'
