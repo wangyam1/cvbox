@@ -274,27 +274,89 @@
     } catch (e) {}
   }
 
+  let selectedUploadFile = null;
+
+  async function prepareMobileUpload(file) {
+    if (!file) return null;
+    const okMime = /^(image\/jpeg|image\/png|image\/webp)$/i.test(file.type || "");
+    // Small standard JPEG/PNG/WebP goes straight through; large phone photos or HEIC are auto-resized to <=1600px JPEG
+    if (okMime && file.size <= 2.2 * 1024 * 1024) return file;
+    try {
+      let source = null;
+      let w = 0, h = 0;
+      if (typeof createImageBitmap === "function") {
+        try {
+          source = await createImageBitmap(file, { imageOrientation: "from-image" });
+        } catch (_) {
+          source = await createImageBitmap(file);
+        }
+        w = source.width;
+        h = source.height;
+      } else {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          source = img;
+          w = img.naturalWidth || img.width;
+          h = img.naturalHeight || img.height;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+      if (!w || !h) return file;
+      const maxSide = 1600;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const tw = Math.max(24, Math.round(w * scale));
+      const th = Math.max(24, Math.round(h * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(source, 0, 0, tw, th);
+      if (source && typeof source.close === "function") source.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+      if (!blob) return file;
+      const baseName = (file.name || "camera-box").replace(/\.[^.]+$/, "");
+      return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+    } catch (_) {
+      return file;
+    }
+  }
+
   async function runInspection({ file = null, sample_id = null }) {
     const errEl = $("inspect-error");
     const submitBtn = $("inspect-submit");
+    const camBtn = $("inspect-camera-btn");
     errEl.hidden = true;
     submitBtn.disabled = true;
     submitBtn.textContent = "正在推理…";
+    if (camBtn) camBtn.classList.add("is-busy");
     try {
       const fd = new FormData();
-      if (file) fd.append("photo", file);
-      else if (sample_id) fd.append("sample_id", sample_id);
-      else throw new Error("请先选择一张图片或点击右上角样例。");
+      if (file) {
+        const prepared = await prepareMobileUpload(file);
+        fd.append("photo", prepared, prepared.name || "parcel.jpg");
+      } else if (sample_id) {
+        fd.append("sample_id", sample_id);
+      } else {
+        throw new Error("请先拍照、从相册选图或点击右上角样例。");
+      }
       fd.append("size", $("inspect-size").value);
       fd.append("threshold", $("inspect-threshold").value);
       const record = await api("/api/inspections", { method: "POST", body: fd });
       await displayInspection(record);
+      if (window.innerWidth <= 820) {
+        $("inspect-result-area").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     } catch (ex) {
       errEl.textContent = ex.message;
       errEl.hidden = false;
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = "开始双引擎检测";
+      if (camBtn) camBtn.classList.remove("is-busy");
     }
   }
 
@@ -879,11 +941,26 @@
   /* ---------------- Event Wiring ---------------- */
   function bindEvents() {
     const fileInput = $("inspect-file");
+    const cameraInput = $("inspect-camera");
     const dropzone = $("inspect-dropzone");
     fileInput.addEventListener("change", () => {
       const f = fileInput.files[0];
-      $("inspect-file-label").textContent = f ? `已选：${f.name}（${(f.size / 1048576).toFixed(2)} MB）` : "点击选择或拖拽纸箱照片到此处";
+      selectedUploadFile = f || null;
+      $("inspect-file-label").textContent = f ? `已选：${f.name}（${(f.size / 1048576).toFixed(2)} MB）` : "从相册选择或拖拽纸箱照片（支持手机高清原图自动压缩）";
+      if (f && window.innerWidth <= 820) {
+        runInspection({ file: f });
+      }
     });
+    if (cameraInput) {
+      cameraInput.addEventListener("change", async () => {
+        const f = cameraInput.files[0];
+        if (!f) return;
+        selectedUploadFile = f;
+        $("inspect-file-label").textContent = `已拍摄：${f.name || "手机实拍.jpg"}（${(f.size / 1048576).toFixed(2)} MB）· 自动检测中…`;
+        await runInspection({ file: f });
+        cameraInput.value = "";
+      });
+    }
     dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
     dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
     dropzone.addEventListener("drop", (e) => {
@@ -897,7 +974,7 @@
 
     $("inspect-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      runInspection({ file: fileInput.files[0] || null });
+      runInspection({ file: fileInput.files[0] || selectedUploadFile || null });
     });
 
     document.querySelectorAll("[data-cmp-mode]").forEach((btn) => {

@@ -12,7 +12,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / 'models' / 'package-damage.onnx'
-LIMIT = 10 * 1024 * 1024
+LIMIT = 25 * 1024 * 1024
 SIZES = (320, 416, 640)
 
 
@@ -24,13 +24,13 @@ class PreparedImage:
 
 def prepare(data: bytes) -> PreparedImage:
     if len(data) > LIMIT:
-        raise ValueError('图片不能超过 10 MB。')
+        raise ValueError('图片不能超过 25 MB。')
     try:
         with Image.open(BytesIO(data)) as source:
             if source.format not in ('JPEG', 'PNG', 'WEBP', 'BMP'):
                 raise ValueError('请上传 JPG、PNG、WebP 或 BMP 图片。')
-            if min(source.size) < 24 or source.width * source.height > 40_000_000:
-                raise ValueError('图片最短边需大于等于 24 像素，总像素不得超过 4000 万。')
+            if min(source.size) < 24 or source.width * source.height > 80_000_000:
+                raise ValueError('图片最短边需大于等于 24 像素，总像素不得超过 8000 万。')
             rgb = ImageOps.exif_transpose(source).convert('RGB')
             rgb.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as error:

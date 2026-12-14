@@ -359,3 +359,41 @@ td.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-
 .empty-state { padding: 36px 20px; text-align: center; color: var(--sub); font-size: 13px; }
 .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Mobile camera capture bar & responsive adaptation */
+.capture-actions { display: flex; gap: 12px; align-items: stretch; }
+.capture-btn { min-height: 54px; padding: 0 20px; font-size: 14px; font-weight: 600; border-radius: var(--radius); flex-shrink: 0; }
+.capture-btn.is-busy { opacity: .65; pointer-events: none; }
+
+@media (max-width: 760px) {
+  .nav-inner {
+    height: auto; padding: 10px 14px 0;
+    flex-wrap: wrap; gap: 8px;
+  }
+  .brand { font-size: 14px; }
+  .navright { gap: 6px; }
+  #nav-engine-badge { display: none; }
+  .navlinks {
+    order: 3; width: 100%; border-top: 1px solid var(--line);
+    padding: 0 2px; gap: 2px;
+  }
+  .navlinks a { padding: 10px 11px; font-size: 13.5px; }
+  main { padding: 16px 12px 56px; }
+  .bento-hero { padding: 18px 16px; }
+  .bento-hero h1 { font-size: 21px; }
+  .panel { padding: 14px; gap: 12px; }
+  .capture-actions { flex-direction: column; gap: 10px; }
+  .capture-btn { width: 100%; min-height: 48px; font-size: 15px; }
+  .dropzone { padding: 13px 14px; }
+  .stat { padding: 12px 13px; }
+  .stat .n { font-size: 21px; }
+  .cond-grid { grid-template-columns: 1fr; }
+  .img-frame { min-height: 170px; }
+  input[type="text"], input[type="search"], input[type="password"], input[type="number"], select {
+    font-size: 16px; height: 38px;
+  }
+  .btn { min-height: 40px; }
+  .xbtn { min-height: 34px; padding: 0 11px; }
+  #modal { padding: 10px; }
+  #modal .mcard { padding: 15px 14px; max-height: 92vh; }
+}

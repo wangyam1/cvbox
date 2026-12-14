@@ -49,6 +49,8 @@ class PrismDashboardContractTests(unittest.TestCase):
 
     def test_overlay_controls_and_two_tier_legend_present(self):
         html = (ROOT / 'frontend' / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('id="inspect-camera"', html)
+        self.assertIn('capture="environment"', html)
         self.assertIn('id="canvas-overlay"', html)
         self.assertIn('id="overlay-opacity-scale"', html)
         self.assertIn('#FFB9A8', html)
