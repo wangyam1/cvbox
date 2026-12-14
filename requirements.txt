@@ -1,0 +1,12 @@
+# cvbox v2 pure-CPU inference & web dashboard dependencies (macOS Apple Silicon & Intel i5-1240P CPU)
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+python-multipart>=0.0.20,<1
+python-dotenv>=1,<2
+numpy>=1.26,<3
+Pillow>=11,<14
+opencv-python-headless>=4.10,<6
+onnxruntime>=1.20,<2
+httpx>=0.27
+# Optional MySQL support (only install when explicitly setting DATABASE_URL=mysql://...):
+# pip install "PyMySQL[rsa]>=1.1,<2"

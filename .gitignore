@@ -1,0 +1,44 @@
+# Environment secrets (allow placeholder .env.example only)
+.env
+.env.*
+!.env.example
+
+# Local databases, uploads, logs, screenshots, and runtime caches
+instance/
+data/
+design-photos/
+runs/
+samples/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.log
+
+# Virtual environments & Python/IDE caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+.DS_Store
+
+# Training & non-release weights (ONLY release ONNX weights in models/ are tracked)
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx.data
+
+# Exclude ALL raster images case-insensitively (even on core.ignorecase=false Linux/Git)
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[wW][eE][bB][pP]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[gG][iI][fF]
+*.[hH][eE][iI][cC]
+*.[aA][vV][iI][fF]

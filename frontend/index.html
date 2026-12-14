@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cvbox · 智能纸箱破损与分级质检平台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='%231d2433'/%3E%3Cpath d='M16 7l9 4.8v8.4L16 25l-9-4.8v-8.4L16 7zm0 2.3L9.5 12.8 16 16.2l6.5-3.4L16 9.3z' fill='%23ffffff'/%3E%3C/svg%3E">
+<script>
+(function(){
+  try {
+    var t = localStorage.getItem("cvbox_theme");
+    if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="/assets/cvbox.css">
+</head>
+<body>
+<div class="aurora-bg" aria-hidden="true">
+  <div class="aurora-orb o1"></div>
+  <div class="aurora-orb o2"></div>
+  <div class="aurora-orb o3"></div>
+</div>
+
+<nav class="topbar" aria-label="主导航">
+  <div class="nav-inner">
+    <a class="brand" href="#/home"><i></i>cvbox 智能纸箱质检台</a>
+    <div class="navlinks" id="navlinks" role="tablist">
+      <a href="#/home" data-view="home" aria-label="总览">总览</a>
+      <a href="#/inspect" data-view="inspect" aria-label="智能质检台">智能质检台</a>
+      <a href="#/eval" data-view="eval" aria-label="模型评估">模型评估</a>
+      <a href="#/datagen" data-view="datagen" aria-label="数据与标注">数据与标注</a>
+      <a href="#/archive" data-view="archive" aria-label="质检档案">质检档案</a>
+    </div>
+    <div class="navright">
+      <span class="badge ok" id="nav-engine-badge">ONNX CPU 检测中</span>
+      <button class="xbtn" id="theme-btn" type="button" onclick="window.cvbox.toggleTheme()">暗夜</button>
+      <button class="xbtn" id="account-btn" type="button" onclick="window.cvbox.openSettingsModal()">账号与系统</button>
+      <button class="xbtn danger" id="logout-btn" type="button" onclick="window.cvbox.logout()">退出</button>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <!-- 视图 1：总览 -->
+  <section class="view" id="view-home" data-testid="view-home">
+    <div class="bento-hero-grid">
+      <div class="bento-hero">
+        <div>
+          <span class="badge neutral" style="margin-bottom:10px">cvbox v2 · 物理-光谱先验融合 · CORAL 四级分级</span>
+          <h1>快递纸箱破损、受潮与扁塌<br>端到端深度学习质检平台</h1>
+          <p style="margin-top:10px">融合 <b>YOLO11n-seg v2</b> 实例分割与自研轻量多任务网络 <b>BoxInspectNet</b>（MobileNetV3-Small + 物理光谱先验门控融合 + 可解释 Concept-Residual CORAL 有序回归 + 空间热图两档浅色覆盖），纯 ONNX Runtime CPU 部署，原生兼容 macOS 与 Intel Core i5-1240P。</p>
+        </div>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#/inspect">立即开始质检</a>
+          <a class="btn" href="#/eval">查看模型消融与评估</a>
+          <a class="btn" href="#/datagen">数据生成与盲审审计</a>
+        </div>
+      </div>
+      <div class="bento-stack">
+        <div class="bento-item">
+          <b>核心创新一 · 物理-光谱先验门控融合</b>
+          <span>融合局部 LAB 水分亮度衰减、色度偏移、Sobel 折痕能量与高频光谱残差，以通道-空间门控精准捕捉箱子潮湿与扁塌。</span>
+        </div>
+        <div class="bento-item">
+          <b>核心创新二 · 可解释 Concept-Residual CORAL 分级</b>
+          <span>非负单调概念权重将四级严重程度精确分解为 7 类缺陷贡献与结构范围残差，彻底取代失效的面积硬阈值。</span>
+        </div>
+        <div class="bento-item">
+          <b>核心创新三 · 两档证据浅色半透明覆盖</b>
+          <span>分割区域（浅珊瑚 #FFB9A8 · 28%）优先，深度学习热图补充受潮（浅蓝 #A8D8FF）与扁塌（浅紫 #D9C4FF · 22%）疑似区域。</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="statgrid" id="home-kpis">
+      <div class="stat"><div class="n" id="kpi-auc">—</div><div class="t">Strict-85 独立集二分类 AUC</div><div class="s" id="kpi-auc-sub">载入中…</div></div>
+      <div class="stat"><div class="n" id="kpi-qwk">—</div><div class="t">四级严重程度分级 QWK</div><div class="s" id="kpi-qwk-sub">对比旧面积规则 -0.081</div></div>
+      <div class="stat"><div class="n" id="kpi-overlay">—</div><div class="t">浅色覆盖全实例图率（未达标）</div><div class="s" id="kpi-overlay-sub">含按实例率与完好误覆检验</div></div>
+      <div class="stat"><div class="n" id="kpi-latency">—</div><div class="t">CPU 端到端暖机 P95 延迟</div><div class="s" id="kpi-latency-sub">双 ONNX Runtime CPU</div></div>
+    </div>
+
+    <div class="sect">双引擎与闭环能力</div>
+    <div class="cards" id="home-engine-cards">
+      <div class="card hoverable" onclick="location.hash='#/inspect'">
+        <div class="name"><span>YOLO11n-seg v2</span><span class="badge ok">416×416</span></div>
+        <div class="value" id="card-seg-size">—</div>
+        <div class="what">多源无泄漏掩码训练（箱体 + 破损），精准输出像素级分割区域与浅珊瑚色半透明覆盖。</div>
+        <div class="foot"><span>ONNX Runtime CPU</span><span id="card-seg-ms">—</span></div>
+      </div>
+      <div class="card hoverable" onclick="location.hash='#/eval'">
+        <div class="name"><span>BoxInspectNet v2</span><span class="badge wet">224×224</span></div>
+        <div class="value" id="card-insp-size">—</div>
+        <div class="what">MobileNetV3-Small 双流融合，联合输出 CORAL 四级概率、7 类缺陷、潮湿/扁塌热图与概念归因。</div>
+        <div class="foot"><span>1.75M 参数</span><span id="card-insp-ms">—</span></div>
+      </div>
+      <div class="card hoverable" onclick="location.hash='#/datagen'">
+        <div class="name"><span>GLM-5.3-Flash + Neon 盲审</span><span class="badge collapse">已审计</span></div>
+        <div class="value" id="card-audit-total">—</div>
+        <div class="what">全量升级 4 级分级与 7 类三态标注，独立盲审纠偏轻度高估与受潮漏标，隔离近重复泄漏。</div>
+        <div class="foot"><span id="card-audit-neon">—</span><span id="card-audit-qwk">—</span></div>
+      </div>
+      <div class="card hoverable" onclick="location.hash='#/archive'">
+        <div class="name"><span>质检档案与回流</span><span class="badge neutral" id="card-db-badge">SQLite</span></div>
+        <div class="value" id="card-archive-total">0</div>
+        <div class="what">零配置跨平台本地持久化，支持多条件检索、浅色掩码留存、人工复核与难例自动回流。</div>
+        <div class="foot"><span id="card-pending-review">待复核 0</span><span id="card-reflow-cnt">已回流 0</span></div>
+      </div>
+    </div>
+
+    <div class="sect">实时质检与数据分布（原生 SVG）</div>
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">四级破损严重程度分布</span><span class="badge neutral" id="home-grade-src">基准 + 档案</span></div>
+        <div id="home-grade-chart"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">7 类缺陷与潮湿/扁塌检出分布</span><span class="badge neutral">多标签计数</span></div>
+        <div id="home-defect-chart"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 视图 2：智能质检台 -->
+  <section class="view" id="view-inspect" data-testid="view-inspect">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">智能质检台 · 双引擎离线推理与浅色破损覆盖</div>
+          <div style="font-size:12.5px;color:var(--sub)">上传本地快递纸箱照片或选择内置样例，实时生成 CORAL 四级分级、箱子潮湿/扁塌判定、可解释归因与浅色半透明覆盖。</div>
+        </div>
+        <div class="sample-bar" id="sample-buttons"></div>
+      </div>
+
+      <form id="inspect-form" style="display:flex;flex-direction:column;gap:12px">
+        <label class="dropzone" id="inspect-dropzone" for="inspect-file">
+          <div>
+            <strong style="display:block;font-size:13.5px" id="inspect-file-label">点击选择或拖拽纸箱照片到此处（JPG / PNG / WebP / BMP，≤ 10 MB）</strong>
+            <span style="font-size:12px;color:var(--sub)">全部推理在本地 CPU 完成，不上传原始图片至外部服务器</span>
+          </div>
+          <input id="inspect-file" name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" style="display:none">
+          <span class="btn">选择图片</span>
+        </label>
+
+        <div class="tools">
+          <label style="font-size:12.5px;color:var(--sub)">分割尺寸
+            <select id="inspect-size" name="size" style="margin-left:6px">
+              <option value="416" selected>416×416（推荐 · 平衡精度与速度）</option>
+              <option value="320">320×320（极速 CPU）</option>
+              <option value="640">640×640（高分辨率细节）</option>
+            </select>
+          </label>
+          <label style="font-size:12.5px;color:var(--sub)">分割阈值
+            <input id="inspect-threshold" name="threshold" type="number" step="0.01" min="0.01" max="0.99" value="0.15" style="width:80px;margin-left:6px">
+          </label>
+          <button class="btn btn-primary" id="inspect-submit" type="submit">开始双引擎检测</button>
+          <span id="inspect-timing-chip" style="margin-left:auto;font-family:var(--font-num);font-size:12px;color:var(--sub)"></span>
+        </div>
+        <div id="inspect-error" class="notice bad" hidden></div>
+      </form>
+    </div>
+
+    <div class="inspect-layout" id="inspect-result-area" hidden>
+      <!-- 左侧：原图 vs 浅色破损覆盖对照画布 -->
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">视觉定位 · 两档证据浅色半透明覆盖</span>
+          <div class="tools">
+            <button class="xbtn active" type="button" data-cmp-mode="compare">左右对照</button>
+            <button class="xbtn" type="button" data-cmp-mode="overlay">仅看覆盖</button>
+            <button class="xbtn" type="button" data-cmp-mode="original">仅看原图</button>
+          </div>
+        </div>
+
+        <div class="tools" style="font-size:12px;color:var(--ink-2)">
+          <label>覆盖透明度 <input id="overlay-opacity-scale" type="range" min="30" max="180" value="100" style="width:96px;vertical-align:middle"> <span id="overlay-opacity-label" style="font-family:var(--font-num)">100%</span></label>
+          <label><input type="checkbox" id="layer-parcel" checked> 箱体轮廓</label>
+          <label><input type="checkbox" id="layer-seg" checked> 分割区域</label>
+          <label><input type="checkbox" id="layer-wet" checked> 潮湿热图</label>
+          <label><input type="checkbox" id="layer-collapse" checked> 扁塌热图</label>
+          <label><input type="checkbox" id="layer-labels" checked> 编号标签</label>
+        </div>
+
+        <div class="compare-stage" id="compare-stage">
+          <div class="img-frame" id="frame-original">
+            <span class="img-cap">原始图片</span>
+            <img id="img-original" alt="原始纸箱图片">
+          </div>
+          <div class="img-frame" id="frame-overlay">
+            <span class="img-cap">浅色破损覆盖</span>
+            <img id="img-overlay-base" alt="浅色覆盖底图">
+            <canvas id="canvas-overlay" class="overlay-layer"></canvas>
+          </div>
+        </div>
+
+        <div class="legend-bar">
+          <span><i class="swatch" style="background:rgba(255,185,168,.55);border-color:#E05A47"></i>分割区域（#FFB9A8 · 28%）</span>
+          <span><i class="swatch" style="background:rgba(168,216,255,.55);border-color:#2584D8"></i>潮湿疑似区域（#A8D8FF · 22%）</span>
+          <span><i class="swatch" style="background:rgba(217,196,255,.55);border-color:#7C4DFF"></i>扁塌疑似区域（#D9C4FF · 22%）</span>
+          <span><i class="swatch" style="background:transparent;border-color:#10B981"></i>箱体轮廓</span>
+        </div>
+
+        <div id="inspect-loc-banner" class="notice"></div>
+        <div id="inspect-regions-list" class="pill-row"></div>
+      </div>
+
+      <!-- 右侧：CORAL 分级 + 潮湿/扁塌 + 可解释概念归因 + 处置与复核 -->
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-head">
+            <span class="panel-title">CORAL 四级严重程度分级</span>
+            <span id="inspect-grade-badge" class="badge ok">—</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--sub)">
+            <span>融合破损概率：<b id="inspect-dmg-score" style="color:var(--ink);font-family:var(--font-num)">—</b></span>
+            <span title="分割破损掩码占实心箱体轮廓的面积占比">分割面积占比：<b id="inspect-area-pct" style="color:var(--ink);font-family:var(--font-num)">—</b></span>
+          </div>
+          <div class="prob-bars" id="inspect-grade-probs"></div>
+        </div>
+
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-head">
+            <span class="panel-title">专项深度学习检测（潮湿 &amp; 扁塌）</span>
+            <span class="badge neutral">物理先验融合</span>
+          </div>
+          <div class="cond-grid">
+            <div class="cond-card" id="cond-wet-card">
+              <div class="ctop"><span>箱子潮湿 (wet)</span><span id="cond-wet-prob" style="font-family:var(--font-num)">—</span></div>
+              <div class="cdesc" id="cond-wet-desc">—</div>
+            </div>
+            <div class="cond-card" id="cond-collapse-card">
+              <div class="ctop"><span>箱子扁塌 (collapse)</span><span id="cond-collapse-prob" style="font-family:var(--font-num)">—</span></div>
+              <div class="cdesc" id="cond-collapse-desc">—</div>
+            </div>
+          </div>
+          <div class="pill-row" id="inspect-defect-pills"></div>
+        </div>
+
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-head">
+            <span class="panel-title">可解释性概念归因（Concept-Residual CORAL）</span>
+            <span class="badge neutral">代数忠实分解</span>
+          </div>
+          <div id="inspect-explain-bars"></div>
+          <div id="inspect-prior-meta" style="font-size:11.5px;color:var(--sub);font-family:var(--font-num)"></div>
+        </div>
+
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-head"><span class="panel-title">推荐处置方案与人工复核回流</span></div>
+          <div id="inspect-plans" style="display:flex;flex-direction:column;gap:8px"></div>
+          <form id="review-save-form" style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px">
+            <div class="tools">
+              <select id="review-decision">
+                <option value="damaged">人工确认：破损</option>
+                <option value="normal">人工确认：完好</option>
+                <option value="review">保持待复核</option>
+              </select>
+              <button class="btn btn-primary" type="submit">保存复核并自动回流</button>
+            </div>
+            <div id="review-type-checks" class="pill-row" style="font-size:12px"></div>
+            <div id="review-save-msg" style="font-size:12px;color:var(--ok)"></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 视图 3：模型评估 -->
+  <section class="view" id="view-eval" data-testid="view-eval">
+    <div class="statgrid" id="eval-kpis">
+      <div class="stat"><div class="n" id="eval-strict-auc">—</div><div class="t">Strict-85 融合 ROC-AUC</div><div class="s" id="eval-strict-ci">—</div></div>
+      <div class="stat"><div class="n" id="eval-qwk">—</div><div class="t">四级分级 QWK</div><div class="s" id="eval-macro-f1">—</div></div>
+      <div class="stat"><div class="n" id="eval-collapse-f1">—</div><div class="t">箱子扁塌 F1（独立真实集）</div><div class="s" id="eval-wet-info">—</div></div>
+      <div class="stat"><div class="n" id="eval-overlay-cov">—</div><div class="t">浅色覆盖全实例图率（未达标）</div><div class="s" id="eval-overlay-fp">—</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">二分类 ROC 曲线对比（Strict-85 严格独立集）</span>
+          <span class="badge ok" id="eval-roc-badge">零泄漏冻结集</span>
+        </div>
+        <div id="eval-roc-svg"></div>
+        <div style="font-size:12px;color:var(--sub)" id="eval-roc-note"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">四级严重程度混淆矩阵（锁定独立测试集）</span>
+          <span class="badge neutral" id="eval-cm-n">—</span>
+        </div>
+        <div id="eval-grade-matrix"></div>
+        <div id="eval-grade-perclass" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">同骨干严格消融实验（MobileNetV3-Small · 验证创新点逐项贡献）</span>
+        <span class="badge ok">同一冻结测试集</span>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>消融配置</th>
+              <th>物理光谱先验融合</th>
+              <th>Concept-Residual CORAL</th>
+              <th>空间热图回退</th>
+              <th>四级 QWK</th>
+              <th>四级 Macro-F1</th>
+              <th>准确率</th>
+              <th>二分类 AUC</th>
+              <th>浅色覆盖提升</th>
+            </tr>
+          </thead>
+          <tbody id="eval-ablation-rows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">潮湿（wet）与扁塌（collapse）专项指标</span><span class="badge neutral">实测口径</span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>缺陷类别</th><th>评估集合</th><th>正/负样本</th><th>Precision</th><th>Recall</th><th>F1</th><th>状态</th></tr></thead>
+            <tbody id="eval-wet-collapse-rows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><span class="panel-title">纯 CPU 推理延迟与 i5-1240P 兼容基准</span><span class="badge ok">ONNX Runtime CPU</span></div>
+        <div id="eval-cpu-bench"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 视图 4：数据与标注 -->
+  <section class="view" id="view-datagen" data-testid="view-datagen">
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">GLM-5.3-Flash v2 × Gemini 4 Neon Medium 盲审质量审计</span>
+          <span class="badge ok">cvbox-glm53-v2.0</span>
+        </div>
+        <div id="datagen-audit-summary"></div>
+        <div id="datagen-audit-findings" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">新增批次数据生成（本地双引擎 + GLM-5.3-Flash v2 预标）</span>
+          <span class="badge neutral" id="datagen-model-badge">glm-5.3-flash</span>
+        </div>
+        <form id="datagen-upload-form" style="display:flex;flex-direction:column;gap:10px">
+          <label class="dropzone" for="datagen-files">
+            <div>
+              <strong id="datagen-files-label">选择 1–20 张纸箱照片批量入库预标</strong>
+              <span style="display:block;font-size:12px;color:var(--sub)">自动生成 4 级分级、7 类三态（含潮湿/扁塌）、定位框；并发限流 2 路防 429</span>
+            </div>
+            <input id="datagen-files" name="images" type="file" multiple accept="image/jpeg,image/png,image/webp,image/bmp" style="display:none">
+            <span class="btn">选择批量图片</span>
+          </label>
+          <div class="tools">
+            <button class="btn btn-primary" id="datagen-start-btn" type="submit" disabled>开始批量生成与预标</button>
+            <span id="datagen-status-msg" style="font-size:12px;color:var(--sub)"></span>
+          </div>
+        </form>
+        <div class="scroll" style="max-height:240px">
+          <table>
+            <thead><tr><th>批次时间</th><th>状态</th><th>数量</th><th>导出</th></tr></thead>
+            <tbody id="datagen-jobs-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">多源数据集防泄漏隔离与类别均衡台账</span>
+        <a class="xbtn" href="/api/feedback-dataset/export.zip" id="feedback-zip-btn">导出人工回流数据集 ZIP</a>
+      </div>
+      <div id="curation-balance-banner" class="notice"></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>数据源</th><th>总数</th><th>破损</th><th>完好</th><th>可训练数</th><th>标注类型</th><th>说明</th></tr></thead>
+          <tbody id="curation-source-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 视图 5：质检档案 -->
+  <section class="view" id="view-archive" data-testid="view-archive">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="panel-title">质检档案库 · 浅色覆盖留档与多条件追溯</span>
+        <div class="tools">
+          <a class="btn" href="/api/inspection-stats/export.csv">导出 CSV 统计报表</a>
+        </div>
+      </div>
+      <div class="tools">
+        <input id="arch-q" type="search" placeholder="搜索编号、来源、等级、审核人…" style="min-width:210px">
+        <select id="arch-grade">
+          <option value="">全部等级</option>
+          <option value="完好">完好</option>
+          <option value="轻度">轻度</option>
+          <option value="中度">中度</option>
+          <option value="重度">重度</option>
+        </select>
+        <select id="arch-type">
+          <option value="">全部缺陷</option>
+          <option value="wet">箱子潮湿</option>
+          <option value="collapse">箱子扁塌</option>
+          <option value="tear">撕裂</option>
+          <option value="hole">穿孔</option>
+          <option value="corner">边角破损</option>
+          <option value="open_seam">破损开缝</option>
+          <option value="abrasion">表面磨损</option>
+        </select>
+        <select id="arch-review">
+          <option value="">全部状态</option>
+          <option value="needs_review">待人工复核</option>
+          <option value="reviewed">已人工确认</option>
+        </select>
+        <button class="btn btn-primary" type="button" onclick="window.cvbox.loadArchive()">筛选</button>
+      </div>
+      <div class="archive-grid" id="archive-grid"></div>
+    </div>
+  </section>
+</main>
+
+<!-- 统一详情 / 系统设置弹窗 -->
+<div id="modal" hidden role="dialog" aria-modal="true">
+  <div class="mask" onclick="window.cvbox.closeModal()"></div>
+  <div class="mcard">
+    <div class="m-head">
+      <strong id="modal-title" style="font-size:15.5px">详情</strong>
+      <button class="xbtn" type="button" onclick="window.cvbox.closeModal()">关闭</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<script src="/assets/cvbox-app.js"></script>
+</body>
+</html>

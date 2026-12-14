@@ -1,0 +1,96 @@
+{
+  "schema": "cvbox-annotation-audit-v2",
+  "created_at": "2026-12-14T17:09:31.930559+00:00",
+  "glm53_v2_total_labeled": 852,
+  "neon_medium_blind_reviewed": 231,
+  "glm_vs_neon_graded_pairs": 194,
+  "glm_vs_neon_qwk": 0.7074,
+  "glm_grade_dist_on_blind": {
+    "0": 40,
+    "2": 106,
+    "3": 48
+  },
+  "neon_grade_dist_on_blind": {
+    "3": 71,
+    "2": 76,
+    "1": 21,
+    "0": 26
+  },
+  "wet_agreement_matrix": {
+    "glm_absent_neon_absent": 170,
+    "glm_present_neon_present": 6,
+    "glm_present_neon_absent": 3,
+    "glm_absent_neon_present": 5
+  },
+  "collapse_agreement_matrix": {
+    "glm_absent_neon_present": 34,
+    "glm_present_neon_absent": 12,
+    "glm_present_neon_present": 89,
+    "glm_absent_neon_absent": 59
+  },
+  "key_findings": [
+    "GLM-5.3-Flash 存在显著的轻度破损高估偏移：全量 852 图中仅标出 2 张轻度（1 级），将绝大多数轻度磕碰/浅表磨损直接归入中度（2 级）；经 Gemini 4 Neon Medium 独立盲审后，仅 240 张盲审子集即纠偏找回轻度样本。",
+    "GLM-5.3-Flash 对受潮（wet）偏保守，通过升级提示词（显式区分局部水渍与环境阴影、区分 absent 与 unknown）并由 Neon Medium 对全部 43 张疑似受潮样本逐图盲审，避免了漏标受潮被静默固化为负样本。",
+    "在 damaged-pkg-v1 的 334 张图中检出并隔离 10 张与冻结验证/测试集 dHash≤8 的近重复图，保证零评估泄漏。"
+  ],
+  "splits": {
+    "train_total": 613,
+    "train_grades": {
+      "0": 215,
+      "2": 229,
+      "3": 136,
+      "1": 33
+    },
+    "train_defects_present": {
+      "wet": 5,
+      "collapse": 266,
+      "tear": 337,
+      "hole": 118,
+      "corner": 236,
+      "open_seam": 179,
+      "abrasion": 48
+    },
+    "val_total": 77,
+    "val_grades": {
+      "0": 32,
+      "3": 16,
+      "2": 19,
+      "-1": 3,
+      "1": 7
+    },
+    "val_defects_present": {
+      "wet": 2,
+      "collapse": 30,
+      "tear": 33,
+      "hole": 12,
+      "corner": 31,
+      "open_seam": 17,
+      "abrasion": 7
+    },
+    "test_strict85_total": 85,
+    "test_grades": {
+      "1": 5,
+      "0": 34,
+      "3": 16,
+      "2": 25,
+      "-1": 5
+    },
+    "test_grade_sources": {
+      "human_confirmed": 6,
+      "frozen_intact": 34,
+      "human_confirmed_neon_audited": 20,
+      "neon_blind_review": 17,
+      "glm53_v2": 3,
+      "unresolved_unknown": 5
+    },
+    "test_defects_present": {
+      "wet": 3,
+      "collapse": 34,
+      "tear": 38,
+      "hole": 11,
+      "corner": 34,
+      "open_seam": 26,
+      "abrasion": 7
+    }
+  }
+}

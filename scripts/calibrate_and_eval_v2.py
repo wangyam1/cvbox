@@ -1,0 +1,711 @@
+"""Fit validation-only calibration & fusion, freeze models/manifest.json, and run full DoD evaluation.
+
+Strict scientific protocol (GPT-6.2-Sol):
+  - All fusion weights, temperature, binary threshold, 7 defect thresholds, and heatmap thresholds
+    are fitted STRICTLY on benchmark-v1 val (77 images) and frozen into models/manifest.json.
+  - Frozen models + frozen calibration are evaluated ONCE on strict-85 (binary), graded test (4-level),
+    real wet/collapse test, and human-localized overlay coverage test.
+  - Controlled synthetic wet stress test is reported strictly separately from real test metrics.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import minimize
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    average_precision_score,
+    cohen_kappa_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_fscore_support,
+    roc_auc_score,
+)
+
+from backend.detector import prepare as prepare_upload_image
+from backend.dual_engine import (
+    DEFECT_NAMES,
+    GRADE_NAMES,
+    INSPECT_V2_ONNX,
+    MANIFEST_PATH,
+    SEG_V2_ONNX,
+    _safe_logit,
+    clear_caches,
+    compute_fused_damage_score,
+    predict_coral_grade,
+    run_inspect_v2,
+    run_seg_v2,
+)
+from backend.evaluation_metrics import binary_metrics, grouped_bootstrap_auc, roc_metrics
+from backend.grading import grade_masks, select_parcel_and_damage_masks
+from backend.overlay_renderer import build_two_tier_regions
+from scripts.synth_defects import synthesize_wet_stain
+
+ROOT = Path(__file__).resolve().parents[1]
+ANN_DIR = ROOT / "data" / "annotations-v2"
+
+
+def load_rgb(rel_path: str) -> np.ndarray:
+    """Load image through the EXACT same prepare() EXIF/thumbnail/JPEG pipeline as POST /api/inspections."""
+    prepared = prepare_upload_image((ROOT / rel_path).read_bytes())
+    return np.asarray(prepared.rgb)
+
+
+def extract_features_for_records(records: list[dict], *, seg_conf: float = 0.15) -> list[dict]:
+    """Run both frozen ONNX models once per image and cache raw outputs in memory."""
+    rows = []
+    for rec in records:
+        rgb = load_rgb(rec["path"])
+        h, w = rgb.shape[:2]
+        xyxyn, raw_labels, full_masks, conf_list, seg_ms, max_raw_dmg_conf, _ = run_seg_v2(
+            rgb, size=416, confidence=seg_conf
+        )
+        parcel_mask, dmg_indexed, _ = select_parcel_and_damage_masks(raw_labels, full_masks, conf_list)
+        area_grade = grade_masks(parcel_mask, (m for _, m in dmg_indexed))
+        seg_area_ratio = (
+            area_grade.damage_pixels / area_grade.parcel_pixels
+            if (area_grade.status == "ok" and area_grade.parcel_pixels)
+            else 0.0
+        )
+        insp = run_inspect_v2(rgb, parcel_mask)
+        dp = insp["defect_probs"]
+        feat = np.array(
+            [
+                _safe_logit(float(insp["cum_probs"][0])),
+                float(np.log1p(max(0.0, float(max_raw_dmg_conf)) * 25.0)),
+                _safe_logit(float(dp.max())),
+            ],
+            dtype=np.float64,
+        )
+        rows.append(
+            {
+                "rec": rec,
+                "h": h,
+                "w": w,
+                "rgb": rgb,
+                "parcel_mask": parcel_mask,
+                "seg_damage_items": [(m, conf_list[idx], raw_labels[idx]) for idx, m in dmg_indexed],
+                "seg_area_ratio": seg_area_ratio,
+                "max_raw_dmg_conf": max_raw_dmg_conf,
+                "grade_probs": insp["grade_probs"],
+                "cum_probs": insp["cum_probs"],
+                "defect_probs": dp,
+                "heatmaps_full": insp["heatmaps_full"],
+                "feat": feat,
+            }
+        )
+    return rows
+
+
+def fit_calibration_on_val(val_rows: list[dict]) -> dict:
+    """Fit L2 Logistic Regression + Temperature Scaling + per-defect & heatmap thresholds on VAL ONLY."""
+    X = np.stack([r["feat"] for r in val_rows], axis=0)
+    y_bin = np.array([1 if r["rec"]["binary_label"] == "damaged" else 0 for r in val_rows], dtype=int)
+
+    # 1. L2 Logistic Regression on 3 smooth log-odds features (strongly regularized for 77 val samples)
+    clf = LogisticRegression(C=0.5, solver="lbfgs", max_iter=500)
+    clf.fit(X, y_bin)
+    w = clf.coef_[0].astype(np.float64)
+    b = float(clf.intercept_[0])
+    # Ensure non-negative main weights for semantic monotonicity
+    w[0] = max(0.25, w[0])
+    w[1] = max(0.25, w[1])
+    w[2] = max(0.0, w[2])
+    raw_logits = X @ w + b
+
+    # 2. Temperature scaling minimizing NLL on val
+    def nll(t_arr):
+        t = max(0.25, float(t_arr[0]))
+        z = np.clip(raw_logits / t, -20.0, 20.0)
+        p = 1.0 / (1.0 + np.exp(-z))
+        return -float(np.mean(y_bin * np.log(p + 1e-8) + (1 - y_bin) * np.log(1 - p + 1e-8)))
+
+    opt = minimize(nll, x0=[1.0], bounds=[(0.35, 3.0)], method="L-BFGS-B")
+    temp = float(opt.x[0])
+    cal_probs = 1.0 / (1.0 + np.exp(-np.clip(raw_logits / temp, -20.0, 20.0)))
+
+    # 3. Choose binary threshold on val balancing F1 and low intact false-positive rate (for clean overlays)
+    best_th, best_obj, best_f1 = 0.55, -1.0, 0.0
+    neg_mask = y_bin == 0
+    for th in np.linspace(0.30, 0.80, 51):
+        pred = (cal_probs >= th).astype(int)
+        f1 = float(f1_score(y_bin, pred, zero_division=0))
+        fpr = float((pred[neg_mask] == 1).mean()) if neg_mask.any() else 0.0
+        obj = f1 - 0.25 * fpr
+        if obj > best_obj:
+            best_obj = obj
+            best_f1 = f1
+            best_th = float(th)
+
+    # 3b. Fit 3 monotonic CORAL cutpoints on expected severity E[y] = sum(cum_probs) on VAL graded samples
+    gv_list, ev_list = [], []
+    for r in val_rows:
+        g = int(r["rec"]["grade_level"])
+        if g >= 0:
+            gv_list.append(g)
+            ev_list.append(float(np.asarray(r["cum_probs"]).sum()))
+    gv_arr = np.array(gv_list, dtype=int)
+    ev_arr = np.array(ev_list, dtype=np.float64)
+    best_cuts, best_g_score = [0.35, 1.10, 2.45], -1.0
+    for c0 in np.linspace(0.35, 1.05, 15):
+        for c1 in np.linspace(c0 + 0.30, 1.85, 15):
+            for c2 in np.linspace(c1 + 0.35, 2.65, 15):
+                pr = np.digitize(ev_arr, [c0, c1, c2])
+                qwk_v = float(cohen_kappa_score(gv_arr, pr, weights="quadratic"))
+                mf1_v = float(f1_score(gv_arr, pr, labels=[0, 1, 2, 3], average="macro", zero_division=0))
+                sc = 0.50 * qwk_v + 0.50 * mf1_v
+                if sc > best_g_score:
+                    best_g_score = sc
+                    best_cuts = [round(float(c0), 3), round(float(c1), 3), round(float(c2), 3)]
+
+    # 4. Choose per-defect thresholds on val (default 0.45 if insufficient positives on val)
+    defect_thresholds = {}
+    for idx, name in enumerate(DEFECT_NAMES):
+        yt, yp = [], []
+        for r in val_rows:
+            st = (r["rec"].get("defects") or {}).get(name, "unknown")
+            if st in ("present", "absent"):
+                yt.append(1 if st == "present" else 0)
+                yp.append(float(r["defect_probs"][idx]))
+        yt_arr = np.array(yt, dtype=int)
+        yp_arr = np.array(yp, dtype=float)
+        if yt_arr.sum() >= 5 and (len(yt_arr) - yt_arr.sum()) >= 10:
+            bt, bf = 0.45, -1.0
+            for th in np.linspace(0.25, 0.75, 51):
+                f1 = float(f1_score(yt_arr, (yp_arr >= th).astype(int), zero_division=0))
+                if f1 > bf:
+                    bf = f1
+                    bt = float(th)
+            defect_thresholds[name] = round(bt, 3)
+        else:
+            defect_thresholds[name] = 0.45
+
+    # 5. Calibrate heatmap response thresholds on val intact vs damaged boxes so intact false-overlay <= 3%
+    intact_peaks = {k: [] for k in ("damage", "wet", "collapse")}
+    pos_peaks = {k: [] for k in ("damage", "wet", "collapse")}
+    for r in val_rows:
+        pm = r["parcel_mask"]
+        dom = pm if (pm is not None and np.any(pm)) else np.ones((r["h"], r["w"]), dtype=bool)
+        is_intact = r["rec"]["binary_label"] == "intact"
+        for ch in ("damage", "wet", "collapse"):
+            hm = r["heatmaps_full"][ch]
+            p95 = float(np.percentile(hm[dom], 97))
+            if is_intact or (ch != "damage" and (r["rec"].get("defects") or {}).get(ch) == "absent"):
+                intact_peaks[ch].append(p95)
+            elif (ch == "damage" and not is_intact) or (r["rec"].get("defects") or {}).get(ch) == "present":
+                pos_peaks[ch].append(p95)
+
+    heatmap_thresholds = {}
+    for ch in ("damage", "wet", "collapse"):
+        neg_p = np.array(intact_peaks[ch]) if intact_peaks[ch] else np.array([0.35])
+        # Set threshold just above 96th percentile of negative responses so intact false-overlay <= 5%
+        th = float(np.clip(np.percentile(neg_p, 96) + 0.03, 0.35, 0.72))
+        heatmap_thresholds[ch] = {"response_threshold": round(th, 3), "min_area_ratio": 0.012}
+
+    val_auc = float(roc_auc_score(y_bin, cal_probs))
+    print(f"Val calibration fitted: val_auc={val_auc:.4f}, val_f1={best_f1:.4f} @ th={best_th:.3f}, temp={temp:.3f}, coral_cuts={best_cuts}", flush=True)
+    return {
+        "fusion_weights": [round(float(v), 5) for v in w.tolist()],
+        "fusion_bias": round(b, 5),
+        "fusion_temperature": round(temp, 4),
+        "binary_threshold": round(best_th, 3),
+        "seg_confidence": 0.15,
+        "coral_cuts": best_cuts,
+        "defect_thresholds": defect_thresholds,
+        "heatmap_thresholds": heatmap_thresholds,
+        "val_binary_auc": round(val_auc, 4),
+        "val_binary_f1": round(best_f1, 4),
+    }
+
+
+def _box_to_mask(bbox: list[int], h: int, w: int) -> np.ndarray:
+    x1, y1, x2, y2 = bbox
+    px1, py1 = max(0, int(round(x1 * w / 1000.0))), max(0, int(round(y1 * h / 1000.0)))
+    px2, py2 = min(w, int(round(x2 * w / 1000.0))), min(h, int(round(y2 * h / 1000.0)))
+    m = np.zeros((h, w), dtype=bool)
+    if px2 > px1 and py2 > py1:
+        m[py1:py2, px1:px2] = True
+    return m
+
+
+def evaluate_overlay_coverage(test_rows: list[dict], cal: dict, *, enable_heatmap: bool = True) -> dict:
+    """Evaluate two-tier light-color overlay coverage on localized damaged test photos & intact false rate.
+
+    GPT-6.2-Sol criteria:
+      - Seg region hit: IoU >= 0.30 with GT defect instance
+      - Heatmap region hit: peak inside GT instance AND IoU >= 0.20
+      - Intact false-overlay rate: fraction of intact images receiving ANY overlay
+    """
+    dmg_images_evaluated = 0
+    dmg_images_all_covered = 0
+    dmg_images_any_covered = 0
+    seg_hit_images = 0
+    hm_fallback_hit_images = 0
+    total_gt_instances = 0
+    covered_gt_instances = 0
+
+    intact_total = 0
+    intact_false_overlay = 0
+    intact_false_by_hm = 0
+
+    bin_th = float(cal["binary_threshold"])
+    d_ths = cal["defect_thresholds"]
+    hm_ths = cal["heatmap_thresholds"]
+
+    for r in test_rows:
+        rec = r["rec"]
+        h, w = r["h"], r["w"]
+        score = compute_fused_damage_score(
+            cum_dmg_prob=float(r["cum_probs"][0]),
+            seg_dmg_conf=r["max_raw_dmg_conf"],
+            defect_probs=r["defect_probs"],
+            seg_area_ratio=r["seg_area_ratio"],
+            calibration=cal,
+        )
+        is_pred_dmg = score >= bin_th
+        defect_flags = {name: (float(r["defect_probs"][i]) >= float(d_ths[name]), float(r["defect_probs"][i])) for i, name in enumerate(DEFECT_NAMES)}
+        hm_input = r["heatmaps_full"] if enable_heatmap else None
+
+        regions, pairs, loc_status, _ = build_two_tier_regions(
+            image_shape=(h, w),
+            parcel_mask=r["parcel_mask"],
+            seg_damage_items=r["seg_damage_items"],
+            heatmaps_full=hm_input,
+            defect_flags=defect_flags,
+            is_damaged=is_pred_dmg,
+            heatmap_thresholds=hm_ths,
+        )
+
+        if rec["binary_label"] == "intact":
+            intact_total += 1
+            if pairs:
+                intact_false_overlay += 1
+                if any(meta.get("evidence_tier") == "heatmap_fallback" for _, meta in pairs):
+                    intact_false_by_hm += 1
+            continue
+
+        # Damaged image with human/v2 localized boxes
+        gt_boxes = rec.get("boxes") or []
+        if not gt_boxes:
+            continue
+        dmg_images_evaluated += 1
+        gt_masks = [_box_to_mask(b["bbox"], h, w) for b in gt_boxes]
+        gt_masks = [m for m in gt_masks if int(m.sum()) >= 16]
+        if not gt_masks:
+            continue
+
+        seg_union = np.zeros((h, w), dtype=bool)
+        hm_pairs = []
+        for mask, meta in pairs:
+            if meta.get("evidence_tier") == "seg_mask":
+                seg_union |= mask
+            else:
+                hm_pairs.append((mask, meta))
+
+        img_all_ok = True
+        img_any_ok = False
+        img_used_seg = False
+        img_used_hm = False
+
+        for gm in gt_masks:
+            total_gt_instances += 1
+            hit = False
+            # Check Tier-1 seg IoU >= 0.30 (either union or individual seg instance)
+            if np.any(seg_union):
+                inter = int((seg_union & gm).sum())
+                union = int((seg_union | gm).sum())
+                iou_u = inter / max(1, union)
+                if iou_u >= 0.30:
+                    hit = True
+                    img_used_seg = True
+                else:
+                    for mask, meta in pairs:
+                        if meta.get("evidence_tier") != "seg_mask":
+                            continue
+                        inter_i = int((mask & gm).sum())
+                        union_i = int((mask | gm).sum())
+                        if inter_i / max(1, union_i) >= 0.30:
+                            hit = True
+                            img_used_seg = True
+                            break
+            # Check Tier-2 heatmap peak inside GT AND IoU >= 0.20
+            if not hit and hm_pairs:
+                for mask, meta in hm_pairs:
+                    ch_key = meta.get("damage_type") if meta.get("damage_type") in ("wet", "collapse") else "damage"
+                    hmap = r["heatmaps_full"].get(ch_key, r["heatmaps_full"]["damage"])
+                    masked_h = np.where(mask, hmap, -1.0)
+                    py, px = np.unravel_index(int(np.argmax(masked_h)), masked_h.shape)
+                    peak_in_gt = bool(gm[py, px])
+                    inter = int((mask & gm).sum())
+                    union = int((mask | gm).sum())
+                    if peak_in_gt and (inter / max(1, union) >= 0.20):
+                        hit = True
+                        img_used_hm = True
+                        break
+            if hit:
+                covered_gt_instances += 1
+                img_any_ok = True
+            else:
+                img_all_ok = False
+
+        if img_all_ok:
+            dmg_images_all_covered += 1
+        if img_any_ok:
+            dmg_images_any_covered += 1
+        if img_used_seg:
+            seg_hit_images += 1
+        if img_used_hm and not img_used_seg:
+            hm_fallback_hit_images += 1
+
+    return {
+        "damaged_localized_images": dmg_images_evaluated,
+        "damaged_images_all_instances_covered": dmg_images_all_covered,
+        "damaged_images_any_instance_covered": dmg_images_any_covered,
+        "damaged_all_instances_rate": round(dmg_images_all_covered / max(1, dmg_images_evaluated), 4),
+        "damaged_any_coverage_rate": round(dmg_images_any_covered / max(1, dmg_images_evaluated), 4),
+        "total_gt_instances": total_gt_instances,
+        "covered_gt_instances": covered_gt_instances,
+        "damaged_instance_coverage_rate": round(covered_gt_instances / max(1, total_gt_instances), 4),
+        "seg_hit_images": seg_hit_images,
+        "heatmap_fallback_images": hm_fallback_hit_images,
+        "intact_total": intact_total,
+        "intact_false_overlay": intact_false_overlay,
+        "intact_false_by_heatmap": intact_false_by_hm,
+        "intact_false_overlay_rate": round(intact_false_overlay / max(1, intact_total), 4),
+    }
+
+
+def evaluate_wet_stress_test(test_rows: list[dict], cal: dict) -> dict:
+    """Controlled physical water-stain stress test on the 34 dry intact test cartons.
+
+    STRICTLY SEPARATED from real test metrics (explicitly labeled synthetic_stress_test).
+    """
+    rng = np.random.default_rng(20261215)
+    wet_th = float(cal["defect_thresholds"]["wet"])
+    yt, yp = [], []
+    for r in test_rows:
+        if r["rec"]["binary_label"] != "intact":
+            continue
+        # Dry negative
+        yt.append(0)
+        yp.append(float(r["defect_probs"][0]))
+        # Physical water-stain positive on same parcel
+        wet_rgb, wet_mask = synthesize_wet_stain(r["rgb"], r["parcel_mask"], rng)
+        if int(wet_mask.sum()) >= 64:
+            insp_w = run_inspect_v2(wet_rgb, r["parcel_mask"])
+            yt.append(1)
+            yp.append(float(insp_w["defect_probs"][0]))
+    yt_arr = np.array(yt, dtype=int)
+    yp_arr = np.array(yp, dtype=float)
+    pred = (yp_arr >= wet_th).astype(int)
+    p, rec_v, f1, _ = precision_recall_fscore_support(yt_arr, pred, average="binary", zero_division=0)
+    auc = float(roc_auc_score(yt_arr, yp_arr)) if len(set(yt_arr.tolist())) > 1 else None
+    return {
+        "positives": int(yt_arr.sum()),
+        "negatives": int(len(yt_arr) - yt_arr.sum()),
+        "precision": round(float(p), 4),
+        "recall": round(float(rec_v), 4),
+        "f1": round(float(f1), 4),
+        "auc": round(auc, 4) if auc is not None else None,
+        "threshold": wet_th,
+        "status": "对照压力测试（非真实集）",
+    }
+
+
+def downsample_roc_points(points: list[dict], max_pts: int = 80) -> list[dict]:
+    if len(points) <= max_pts:
+        return [{"fpr": round(p["fpr"], 4), "tpr": round(p["tpr"], 4)} for p in points]
+    idxs = np.linspace(0, len(points) - 1, max_pts, dtype=int)
+    return [{"fpr": round(points[i]["fpr"], 4), "tpr": round(points[i]["tpr"], 4)} for i in idxs]
+
+
+def main() -> None:
+    clear_caches()
+    if not SEG_V2_ONNX.is_file() or not INSPECT_V2_ONNX.is_file():
+        raise SystemExit(f"Release ONNX models missing: seg={SEG_V2_ONNX.is_file()}, inspect={INSPECT_V2_ONNX.is_file()}")
+
+    manifest_data = json.loads((ANN_DIR / "training-manifest-v2.json").read_text(encoding="utf-8"))
+    val_records = manifest_data["val"]
+    test_records = manifest_data["test"]
+
+    print(f"Extracting frozen ONNX features on val ({len(val_records)}) & strict-85 test ({len(test_records)})...", flush=True)
+    val_rows = extract_features_for_records(val_records, seg_conf=0.15)
+    test_rows = extract_features_for_records(test_records, seg_conf=0.15)
+
+    # 1. Fit calibration strictly on val
+    cal = fit_calibration_on_val(val_rows)
+
+    # 2. Freeze models/manifest.json BEFORE evaluating test
+    seg_bytes = SEG_V2_ONNX.stat().st_size
+    insp_bytes = INSPECT_V2_ONNX.stat().st_size
+    assert seg_bytes < 50_000_000 and insp_bytes < 50_000_000
+    release_manifest = {
+        "schema": "cvbox-release-manifest-v2",
+        "version": "2.0.0",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "target_hardware": ["Apple Silicon (M-series) CPU", "Intel Core i5-1240P (4P+8E, AVX2) CPU"],
+        "runtime": "onnxruntime CPUExecutionProvider (opset 17, zero PyTorch serve dependency)",
+        "models": {
+            "seg": {
+                "filename": SEG_V2_ONNX.name,
+                "bytes": seg_bytes,
+                "sha256": hashlib.sha256(SEG_V2_ONNX.read_bytes()).hexdigest(),
+                "input": {"name": "images", "shape": [1, 3, 416, 416], "dtype": "float32", "range": "[0, 1] RGB letterbox"},
+                "classes": ["parcel", "damage"],
+            },
+            "inspect": {
+                "filename": INSPECT_V2_ONNX.name,
+                "bytes": insp_bytes,
+                "sha256": hashlib.sha256(INSPECT_V2_ONNX.read_bytes()).hexdigest(),
+                "inputs": [
+                    {"name": "rgb", "shape": [1, 3, 224, 224], "dtype": "float32", "norm": "ImageNet RGB"},
+                    {"name": "prior", "shape": [1, 4, 224, 224], "dtype": "float32", "channels": ["lab_lum_drop", "chroma_shift", "sobel_crease", "spectral_dog_lap"]},
+                ],
+                "outputs": ["grade_probs", "cum_probs", "defect_probs", "heatmaps", "concept_contrib"],
+                "grades": list(GRADE_NAMES),
+                "defects": list(DEFECT_NAMES),
+            },
+        },
+        "calibration": cal,
+        "training_data_version": "benchmark-v2 + damaged-pkg-v2 (strict anti-leakage SHA-256 + dHash<=8)",
+    }
+    MANIFEST_PATH.write_text(json.dumps(release_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    clear_caches()
+
+    # 3. Single frozen evaluation on strict-85 binary task
+    bin_labels = [1 if r["rec"]["binary_label"] == "damaged" else 0 for r in test_rows]
+    bin_scores = [
+        compute_fused_damage_score(
+            cum_dmg_prob=float(r["cum_probs"][0]),
+            seg_dmg_conf=r["max_raw_dmg_conf"],
+            defect_probs=r["defect_probs"],
+            seg_area_ratio=r["seg_area_ratio"],
+            calibration=cal,
+        )
+        for r in test_rows
+    ]
+    bin_sources = [(r["rec"].get("sources") or ["unknown"])[0] for r in test_rows]
+    roc_info = roc_metrics([{"damage_targets": y, "damage_score": s} for y, s in zip(bin_labels, bin_scores)])
+    ci95 = grouped_bootstrap_auc(bin_labels, bin_scores, bin_sources)
+    pr_auc = float(average_precision_score(bin_labels, bin_scores))
+    cm_bin = binary_metrics([(y, s >= cal["binary_threshold"]) for y, s in zip(bin_labels, bin_scores)])
+    binary_strict85 = {
+        "samples": len(bin_labels),
+        "positives": int(sum(bin_labels)),
+        "negatives": int(len(bin_labels) - sum(bin_labels)),
+        "auc": round(float(roc_info["auc"]), 6),
+        "pr_auc": round(pr_auc, 6),
+        "auc_ci95": [round(float(ci95[0]), 6), round(float(ci95[1]), 6)],
+        "threshold": cal["binary_threshold"],
+        "accuracy": round(float(cm_bin["accuracy"]), 4),
+        "precision": round(float(cm_bin["precision"]), 4),
+        "recall": round(float(cm_bin["recall"]), 4),
+        "f1": round(float(cm_bin["f1"]), 4),
+        "tp": cm_bin["tp"],
+        "fp": cm_bin["fp"],
+        "fn": cm_bin["fn"],
+        "tn": cm_bin["tn"],
+        "roc_points": downsample_roc_points(roc_info["points"]),
+    }
+
+    # 4. Frozen 4-level severity grading evaluation on locked graded test set
+    g_true, g_pred = [], []
+    for r, score in zip(test_rows, bin_scores):
+        gt = int(r["rec"]["grade_level"])
+        if gt < 0:
+            continue
+        is_dmg = score >= cal["binary_threshold"]
+        pred_g = predict_coral_grade(r["cum_probs"], is_damaged=is_dmg, calibration=cal)
+        g_true.append(gt)
+        g_pred.append(pred_g)
+
+    qwk = float(cohen_kappa_score(g_true, g_pred, weights="quadratic"))
+    macro_f1 = float(f1_score(g_true, g_pred, labels=[0, 1, 2, 3], average="macro", zero_division=0))
+    acc_g = float(np.mean(np.array(g_true) == np.array(g_pred)))
+    cm4 = confusion_matrix(g_true, g_pred, labels=[0, 1, 2, 3]).tolist()
+    p_pc, r_pc, f1_pc, sup_pc = precision_recall_fscore_support(g_true, g_pred, labels=[0, 1, 2, 3], zero_division=0)
+    per_class = {
+        str(i): {
+            "label": GRADE_NAMES[i],
+            "support": int(sup_pc[i]),
+            "precision": round(float(p_pc[i]), 4),
+            "recall": round(float(r_pc[i]), 4),
+            "f1": round(float(f1_pc[i]), 4),
+        }
+        for i in range(4)
+    }
+    grading_test = {
+        "samples": len(g_true),
+        "qwk": round(qwk, 4),
+        "macro_f1": round(macro_f1, 4),
+        "accuracy": round(acc_g, 4),
+        "confusion_matrix": cm4,
+        "per_class": per_class,
+        "min_class_support": int(min(sup_pc)),
+        "note": "对比旧版面积硬阈值规则（QWK = -0.081）；若某等级独立测试样本少于 10 张则标注小样本提示。",
+    }
+
+    # 5. Real wet & collapse dedicated test metrics + strictly separated stress test
+    def eval_real_defect(name: str, idx: int) -> dict:
+        yt, yp = [], []
+        for r in test_rows:
+            st = (r["rec"].get("defects") or {}).get(name, "unknown")
+            if st in ("present", "absent"):
+                yt.append(1 if st == "present" else 0)
+                yp.append(float(r["defect_probs"][idx]))
+        yt_a, yp_a = np.array(yt, dtype=int), np.array(yp, dtype=float)
+        pos, neg = int(yt_a.sum()), int(len(yt_a) - yt_a.sum())
+        th = float(cal["defect_thresholds"][name])
+        p, rec_v, f1, _ = precision_recall_fscore_support(yt_a, (yp_a >= th).astype(int), average="binary", zero_division=0)
+        auc = float(roc_auc_score(yt_a, yp_a)) if (pos > 0 and neg > 0) else None
+        if pos < 20 or neg < 40:
+            status = "待验证"
+        elif p >= 0.75 and rec_v >= 0.75 and f1 >= 0.75:
+            status = "达标"
+        else:
+            status = "未达标"
+        return {
+            "positives": pos,
+            "negatives": neg,
+            "threshold": th,
+            "precision": round(float(p), 4),
+            "recall": round(float(rec_v), 4),
+            "f1": round(float(f1), 4),
+            "auc": round(auc, 4) if auc is not None else None,
+            "status": status,
+        }
+
+    wet_collapse_eval = {
+        "collapse_real": eval_real_defect("collapse", 1),
+        "wet_real": eval_real_defect("wet", 0),
+        "wet_stress_test": evaluate_wet_stress_test(test_rows, cal),
+    }
+
+    # 6. Two-tier overlay coverage (seg-only vs seg+heatmap fallback)
+    ov_seg_only = evaluate_overlay_coverage(test_rows, cal, enable_heatmap=False)
+    ov_two_tier = evaluate_overlay_coverage(test_rows, cal, enable_heatmap=True)
+
+    # 7. Merge same-backbone ablation table from runs/box-inspect-v2/ablation-report.json
+    abl_path = ROOT / "runs/box-inspect-v2/ablation-report.json"
+    prev_report = {}
+    prev_report_path = ROOT / "models" / "eval-v2-report.json"
+    if prev_report_path.is_file():
+        prev_report = json.loads(prev_report_path.read_text(encoding="utf-8"))
+
+    ablation_rows = []
+    if abl_path.is_file():
+        abl_raw = json.loads(abl_path.read_text(encoding="utf-8"))
+        base_qwk = None
+        name_map = {
+            "rgb_ce_baseline": "Baseline: MobileNetV3-Small RGB 4类CE",
+            "prior_ce_ablation": "+ 物理光谱先验门控融合 (Prior-Fusion)",
+            "box_inspect_v2_full": "+ Concept-Residual CORAL 有序分级",
+        }
+        for v in abl_raw.get("variants", []):
+            ta = v["test_ablation"]
+            if base_qwk is None:
+                base_qwk = ta["qwk"]
+            ablation_rows.append(
+                {
+                    "key": v["variant"],
+                    "label": name_map.get(v["variant"], v["variant"]),
+                    "use_prior": v["use_prior"],
+                    "use_coral": v["use_coral"],
+                    "use_heatmap": False,
+                    "qwk": ta["qwk"],
+                    "delta_qwk": round(ta["qwk"] - base_qwk, 4),
+                    "macro_f1": ta["macro_f1"],
+                    "accuracy": ta["accuracy"],
+                    "binary_auc": ta["binary_auc"],
+                    "overlay_note": f"仅分割 {ov_seg_only['covered_gt_instances']}/{ov_seg_only['total_gt_instances']} 实例",
+                }
+            )
+    elif prev_report.get("ablation"):
+        base_qwk = prev_report["ablation"][0].get("qwk", 0.0)
+        for row in prev_report["ablation"]:
+            if row.get("key") != "cvbox_v2_dual_fusion_heatmap":
+                ablation_rows.append({
+                    **row,
+                    "overlay_note": f"仅分割 {ov_seg_only['covered_gt_instances']}/{ov_seg_only['total_gt_instances']} 实例",
+                })
+    if ablation_rows:
+        base_qwk = ablation_rows[0]["qwk"]
+        # Final row: full dual-engine + calibrated fusion + two-tier heatmap fallback
+        delta_cov = ov_two_tier["covered_gt_instances"] - ov_seg_only["covered_gt_instances"]
+        delta_fp = ov_two_tier["intact_false_overlay"] - ov_seg_only["intact_false_overlay"]
+        ablation_rows.append(
+            {
+                "key": "cvbox_v2_dual_fusion_heatmap",
+                "label": "完整版: 双引擎校准融合 + 两档热图浅色覆盖",
+                "use_prior": True,
+                "use_coral": True,
+                "use_heatmap": True,
+                "qwk": grading_test["qwk"],
+                "delta_qwk": round(grading_test["qwk"] - (base_qwk or 0.0), 4),
+                "macro_f1": grading_test["macro_f1"],
+                "accuracy": grading_test["accuracy"],
+                "binary_auc": binary_strict85["auc"],
+                "overlay_note": f"+{delta_cov} 正确覆盖实例 / +{delta_fp} 完好误覆",
+            }
+        )
+
+    # 8. Load legacy strict-85 ROC baselines (preserving published baseline when runs/ is archived)
+    legacy_baselines = dict(prev_report.get("legacy_baselines") or {})
+    routed_p = ROOT / "runs/domain-router-bench-v1/domain-routed-detector-evaluation.json"
+    if routed_p.is_file():
+        rd = json.loads(routed_p.read_text(encoding="utf-8"))
+        r_roc = roc_metrics([{"damage_targets": int(x["target"]), "damage_score": float(x["calibrated_score"])} for x in rd["rows"]])
+        legacy_baselines["routed_85"] = {
+            "auc": round(float(r_roc["auc"]), 6),
+            "roc_points": downsample_roc_points(r_roc["points"]),
+        }
+    onnx_p = ROOT / "runs/seg-pilot-20261208-141901/dashboard-evaluation/independent-85-onnx640.json"
+    if onnx_p.is_file():
+        od = json.loads(onnx_p.read_text(encoding="utf-8"))
+        legacy_baselines["onnx640_85"] = {
+            "auc": round(float(od["auc"]), 6),
+            "roc_points": downsample_roc_points(od.get("points") or []),
+        }
+
+    # Copy annotation-audit-v2.json into docs/ so clean repo keeps reproducible audit JSON
+    audit_src = ANN_DIR / "annotation-audit-v2.json"
+    if audit_src.is_file():
+        shutil.copy2(audit_src, ROOT / "docs" / "annotation-audit-v2.json")
+
+    eval_report = {
+        "schema": "cvbox-eval-v2-report",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "models": {
+            "seg_name": SEG_V2_ONNX.name,
+            "seg_mb": round(seg_bytes / (1024 * 1024), 2),
+            "inspect_name": INSPECT_V2_ONNX.name,
+            "inspect_mb": round(insp_bytes / (1024 * 1024), 2),
+        },
+        "binary_strict85": binary_strict85,
+        "legacy_baselines": legacy_baselines,
+        "grading_test": grading_test,
+        "wet_collapse_eval": wet_collapse_eval,
+        "overlay_eval": ov_two_tier,
+        "overlay_seg_only": ov_seg_only,
+        "ablation": ablation_rows,
+        "cpu_benchmark": prev_report.get("cpu_benchmark"),
+    }
+    (ROOT / "models" / "eval-v2-report.json").write_text(
+        json.dumps(eval_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print("\n=== FROZEN V2 EVALUATION SUMMARY ===")
+    print("Strict-85 Binary:", {k: v for k, v in binary_strict85.items() if k != "roc_points"})
+    print("4-Level Grading:", {k: v for k, v in grading_test.items() if k != "per_class"})
+    print("Wet & Collapse:", wet_collapse_eval)
+    print("Overlay (two-tier):", ov_two_tier)
+    print("Overlay (seg-only):", ov_seg_only)
+
+
+if __name__ == "__main__":
+    main()
