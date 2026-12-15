@@ -92,7 +92,7 @@ class GatedCrossModalFusion(nn.Module):
             nn.Conv2d(rgb_ch * 2, 1, kernel_size=3, padding=1, bias=True),
             nn.Sigmoid(),
         )
-        self.res_scale = nn.Parameter(torch.tensor(0.25))
+        self.res_scale = nn.Parameter(torch.tensor(0.15))
 
     def forward(self, f_rgb: torch.Tensor, f_prior: torch.Tensor) -> torch.Tensor:
         p = self.prior_proj(f_prior)

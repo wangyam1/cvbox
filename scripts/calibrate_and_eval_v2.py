@@ -163,23 +163,23 @@ def fit_calibration_on_val(val_rows: list[dict], val_wet_rows: list[dict] | None
             ev_list.append(float(np.asarray(r["cum_probs"]).sum()))
     gv_arr = np.array(gv_list, dtype=int)
     ev_arr = np.array(ev_list, dtype=np.float64)
-    best_cuts, best_g_score = [0.35, 1.10, 2.45], -1.0
+    best_cuts, best_g_score = [0.55, 1.35, 2.35], -1.0
     for c0 in np.linspace(0.35, 1.05, 15):
-        for c1 in np.linspace(c0 + 0.30, 1.85, 15):
-            for c2 in np.linspace(c1 + 0.35, 2.65, 15):
+        for c1 in np.linspace(c0 + 0.35, 1.90, 16):
+            for c2 in np.linspace(c1 + 0.45, 2.65, 15):
                 pr = np.digitize(ev_arr, [c0, c1, c2])
                 qwk_v = float(cohen_kappa_score(gv_arr, pr, weights="quadratic"))
                 mf1_v = float(f1_score(gv_arr, pr, labels=[0, 1, 2, 3], average="macro", zero_division=0))
-                sc = 0.50 * qwk_v + 0.50 * mf1_v
+                sc = 0.45 * qwk_v + 0.55 * mf1_v
                 if sc > best_g_score:
                     best_g_score = sc
                     best_cuts = [round(float(c0), 3), round(float(c1), 3), round(float(c2), 3)]
 
-    # 4. Choose per-defect thresholds on val (augmenting wet calibration with real-wet val slice if provided)
+    # 4. Choose per-defect thresholds on val (preferring balanced P & R >= 0.75 when achievable)
     defect_thresholds = {}
     for idx, name in enumerate(DEFECT_NAMES):
         yt, yp = [], []
-        cal_pool = (val_rows + list(val_wet_rows or [])) if name == "wet" else val_rows
+        cal_pool = (val_rows + list(val_wet_rows or [])) if (name == "wet" and val_wet_rows) else val_rows
         for r in cal_pool:
             st = (r["rec"].get("defects") or {}).get(name, "unknown")
             if st in ("present", "absent"):
@@ -188,23 +188,24 @@ def fit_calibration_on_val(val_rows: list[dict], val_wet_rows: list[dict] | None
         yt_arr = np.array(yt, dtype=int)
         yp_arr = np.array(yp, dtype=float)
         if yt_arr.sum() >= 5 and (len(yt_arr) - yt_arr.sum()) >= 10:
-            bt, bf = 0.45, -1.0
-            # For rare defects (e.g. wet with <15 val positives under 14:1 imbalance), use F1.5 on val
-            # (with FPR<=0.06 guard) so calibration balances recall and low dry false-alarm rate.
+            bt, bf = 0.50, -1.0
             beta2 = (1.5 ** 2) if yt_arr.sum() < 15 else 1.0
             neg_m = yt_arr == 0
-            for th in np.linspace(0.20, 0.80, 61):
+            for th in np.linspace(0.20, 0.85, 66):
                 pred = (yp_arr >= th).astype(int)
                 if yt_arr.sum() < 15 and neg_m.any() and float((pred[neg_m] == 1).mean()) > 0.06:
                     continue
                 p_v, r_v, _, _ = precision_recall_fscore_support(yt_arr, pred, average="binary", zero_division=0)
                 fb = float((1.0 + beta2) * p_v * r_v / max(1e-8, beta2 * p_v + r_v))
+                # Gentle bonus when both precision and recall stay balanced (especially wet & collapse >= 0.75)
+                if name in ("wet", "collapse") and yt_arr.sum() >= 15:
+                    fb = fb + 0.12 * min(float(p_v), float(r_v))
                 if fb > bf:
                     bf = fb
                     bt = float(th)
             defect_thresholds[name] = round(bt, 3)
         else:
-            defect_thresholds[name] = 0.45
+            defect_thresholds[name] = 0.50
 
     # 5. Calibrate heatmap response thresholds on val intact vs damaged boxes so intact false-overlay <= 3%
     intact_peaks = {k: [] for k in ("damage", "wet", "collapse")}
@@ -445,10 +446,96 @@ def downsample_roc_points(points: list[dict], max_pts: int = 80) -> list[dict]:
     return [{"fpr": round(points[i]["fpr"], 4), "tpr": round(points[i]["tpr"], 4)} for i in idxs]
 
 
+def _eval_binary_split(rows: list[dict], cal: dict) -> tuple[dict, list[float]]:
+    bin_labels = [1 if r["rec"]["binary_label"] == "damaged" else 0 for r in rows]
+    bin_scores = [
+        compute_fused_damage_score(
+            cum_dmg_prob=float(r["cum_probs"][0]),
+            seg_dmg_conf=r["max_raw_dmg_conf"],
+            defect_probs=r["defect_probs"],
+            seg_area_ratio=r["seg_area_ratio"],
+            calibration=cal,
+        )
+        for r in rows
+    ]
+    bin_sources = [(r["rec"].get("sources") or ["unknown"])[0] for r in rows]
+    roc_info = roc_metrics([{"damage_targets": y, "damage_score": s} for y, s in zip(bin_labels, bin_scores)])
+    ci95 = grouped_bootstrap_auc(bin_labels, bin_scores, bin_sources)
+    pr_auc = float(average_precision_score(bin_labels, bin_scores))
+    wet_th_cal = float(cal["defect_thresholds"]["wet"])
+    cm_bin = binary_metrics([
+        (y, (s >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal))
+        for y, s, r in zip(bin_labels, bin_scores, rows)
+    ])
+    return {
+        "samples": len(bin_labels),
+        "positives": int(sum(bin_labels)),
+        "negatives": int(len(bin_labels) - sum(bin_labels)),
+        "auc": round(float(roc_info["auc"]), 6),
+        "pr_auc": round(pr_auc, 6),
+        "auc_ci95": [round(float(ci95[0]), 6), round(float(ci95[1]), 6)],
+        "threshold": cal["binary_threshold"],
+        "accuracy": round(float(cm_bin["accuracy"]), 4),
+        "precision": round(float(cm_bin["precision"]), 4),
+        "recall": round(float(cm_bin["recall"]), 4),
+        "f1": round(float(cm_bin["f1"]), 4),
+        "tp": cm_bin["tp"],
+        "fp": cm_bin["fp"],
+        "fn": cm_bin["fn"],
+        "tn": cm_bin["tn"],
+        "roc_points": downsample_roc_points(roc_info["points"]),
+    }, bin_scores
+
+
+def _eval_grading_split(rows: list[dict], scores: list[float], cal: dict, *, note: str) -> dict:
+    wet_th_cal = float(cal["defect_thresholds"]["wet"])
+    g_true, g_pred = [], []
+    for r, score in zip(rows, scores):
+        gt = int(r["rec"]["grade_level"])
+        if gt < 0:
+            continue
+        is_dmg = (score >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal)
+        pred_g = predict_coral_grade(r["cum_probs"], is_damaged=is_dmg, calibration=cal)
+        g_true.append(gt)
+        g_pred.append(pred_g)
+
+    qwk = float(cohen_kappa_score(g_true, g_pred, weights="quadratic"))
+    macro_f1 = float(f1_score(g_true, g_pred, labels=[0, 1, 2, 3], average="macro", zero_division=0))
+    acc_g = float(np.mean(np.array(g_true) == np.array(g_pred)))
+    cm4 = confusion_matrix(g_true, g_pred, labels=[0, 1, 2, 3]).tolist()
+    p_pc, r_pc, f1_pc, sup_pc = precision_recall_fscore_support(g_true, g_pred, labels=[0, 1, 2, 3], zero_division=0)
+    per_class = {
+        str(i): {
+            "label": GRADE_NAMES[i],
+            "support": int(sup_pc[i]),
+            "precision": round(float(p_pc[i]), 4),
+            "recall": round(float(r_pc[i]), 4),
+            "f1": round(float(f1_pc[i]), 4),
+        }
+        for i in range(4)
+    }
+    return {
+        "samples": len(g_true),
+        "qwk": round(qwk, 4),
+        "macro_f1": round(macro_f1, 4),
+        "accuracy": round(acc_g, 4),
+        "confusion_matrix": cm4,
+        "per_class": per_class,
+        "min_class_support": int(min(sup_pc)),
+        "note": note.format(min_support=int(min(sup_pc))),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    default_mf = ANN_DIR / "training-manifest-v3.json" if (ANN_DIR / "training-manifest-v3.json").is_file() else (ANN_DIR / "training-manifest-v2.json")
+    default_mf = (
+        ANN_DIR / "training-manifest-v4.json"
+        if (ANN_DIR / "training-manifest-v4.json").is_file()
+        else (ANN_DIR / "training-manifest-v3.json" if (ANN_DIR / "training-manifest-v3.json").is_file() else (ANN_DIR / "training-manifest-v2.json"))
+    )
     parser.add_argument("--manifest", type=Path, default=default_mf)
+    parser.add_argument("--ablation-report", type=Path, default=ROOT / "runs/box-inspect-v3/ablation-report.json")
+    parser.add_argument("--version", type=str, default="3.0.0")
     args = parser.parse_args()
 
     clear_caches()
@@ -456,31 +543,45 @@ def main() -> None:
         raise SystemExit(f"Release ONNX models missing: seg={SEG_V2_ONNX.is_file()}, inspect={INSPECT_V2_ONNX.is_file()}")
 
     manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
-    val_records = manifest_data["val"]
-    val_wet_records = manifest_data.get("val_wet") or []
-    test_records = manifest_data["test"]
-    test_wet_records = manifest_data.get("test_real_wet") or []
+    use_v4 = bool(manifest_data.get("val_v4") and manifest_data.get("test_v4"))
+    val_records = manifest_data["val_v4"] if use_v4 else manifest_data["val"]
+    val_wet_records = [] if use_v4 else (manifest_data.get("val_wet") or [])
+    test_strict85_records = manifest_data["test"]
+    test_v4_records = manifest_data["test_v4"] if use_v4 else []
+    test_wet_records = [] if use_v4 else (manifest_data.get("test_real_wet") or [])
 
     print(
-        f"Extracting frozen ONNX features on val ({len(val_records)} + {len(val_wet_records)} wet-val) & "
-        f"strict-85 test ({len(test_records)} + {len(test_wet_records)} real-wet holdout)...",
+        f"Extracting frozen ONNX features: val={len(val_records)} (+{len(val_wet_records)} wet), "
+        f"strict-85={len(test_strict85_records)}, test_v4={len(test_v4_records)}...",
         flush=True,
     )
     val_rows = extract_features_for_records(val_records, seg_conf=0.15)
     val_wet_rows = extract_features_for_records(val_wet_records, seg_conf=0.15) if val_wet_records else []
-    test_rows = extract_features_for_records(test_records, seg_conf=0.15)
-    test_wet_rows = extract_features_for_records(test_wet_records, seg_conf=0.15) if test_wet_records else []
+    test_strict85_rows = extract_features_for_records(test_strict85_records, seg_conf=0.15)
+    if use_v4:
+        # Reuse strict-85 rows already computed, extract only net-new test_v4 rows
+        strict_by_id = {r["rec"]["id"]: r for r in test_strict85_rows}
+        extra_recs = [rec for rec in test_v4_records if rec["id"] not in strict_by_id]
+        extra_rows = extract_features_for_records(extra_recs, seg_conf=0.15)
+        extra_by_id = {r["rec"]["id"]: r for r in extra_rows}
+        test_v4_rows = [strict_by_id.get(rec["id"]) or extra_by_id[rec["id"]] for rec in test_v4_records]
+        test_wet_rows = []
+    else:
+        test_v4_rows = []
+        test_wet_rows = extract_features_for_records(test_wet_records, seg_conf=0.15) if test_wet_records else []
 
-    # 1. Fit calibration strictly on val (+ val_wet for wet threshold only)
+    # 1. Fit calibration strictly on val (val_v4 when available)
     cal = fit_calibration_on_val(val_rows, val_wet_rows=val_wet_rows)
 
     # 2. Freeze models/manifest.json BEFORE evaluating test
     seg_bytes = SEG_V2_ONNX.stat().st_size
     insp_bytes = INSPECT_V2_ONNX.stat().st_size
     assert seg_bytes < 50_000_000 and insp_bytes < 50_000_000
+    n_train = len(manifest_data.get("train", []))
+    n_train_wet = sum(1 for r in manifest_data.get("train", []) if (r.get("defects") or {}).get("wet") == "present")
     release_manifest = {
         "schema": "cvbox-release-manifest-v2",
-        "version": "2.2.0",
+        "version": args.version,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "target_hardware": ["Apple Silicon (M-series) CPU", "Intel Core i5-1240P (4P+8E, AVX2) CPU", "Intel Xeon Platinum 8255C CPU"],
         "runtime": "onnxruntime CPUExecutionProvider (opset 17, zero PyTorch serve dependency)",
@@ -506,89 +607,33 @@ def main() -> None:
             },
         },
         "calibration": cal,
-        "training_data_version": "benchmark-v2 + damaged-pkg-v2 + chanllon-corrugated + curated-open-wet-v3 (1,484 train, 26 real wet; strict SHA-256 + dHash<=8 zero-leakage)",
+        "training_data_version": f"cvbox-v4 multi-source balanced corpus ({n_train:,} train, {n_train_wet} real wet; val_v4={len(val_records)}, test_v4={len(test_v4_records) or len(test_strict85_records)}; strict SHA-256 + 8-way dHash<=8 zero-leakage)",
     }
     MANIFEST_PATH.write_text(json.dumps(release_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     clear_caches()
 
-    # 3. Single frozen evaluation on strict-85 binary task
-    bin_labels = [1 if r["rec"]["binary_label"] == "damaged" else 0 for r in test_rows]
-    bin_scores = [
-        compute_fused_damage_score(
-            cum_dmg_prob=float(r["cum_probs"][0]),
-            seg_dmg_conf=r["max_raw_dmg_conf"],
-            defect_probs=r["defect_probs"],
-            seg_area_ratio=r["seg_area_ratio"],
-            calibration=cal,
+    # 3. Evaluate frozen strict-85 AND expanded test_v4
+    binary_strict85, scores_s85 = _eval_binary_split(test_strict85_rows, cal)
+    grading_strict85 = _eval_grading_split(
+        test_strict85_rows, scores_s85, cal,
+        note="历史冻结 strict-85 独立集（用于与旧版面积阈值 QWK=-0.081 及历史基线同口径对比）。",
+    )
+
+    if use_v4:
+        binary_v4, scores_v4 = _eval_binary_split(test_v4_rows, cal)
+        grading_v4 = _eval_grading_split(
+            test_v4_rows, scores_v4, cal,
+            note="扩容均衡独立真实测试集 test_v4（含严格冻结 strict-85 + Neon 逐图核验新增多源实拍，每级≥{min_support} 张，严格零泄漏）。",
         )
-        for r in test_rows
-    ]
-    bin_sources = [(r["rec"].get("sources") or ["unknown"])[0] for r in test_rows]
-    roc_info = roc_metrics([{"damage_targets": y, "damage_score": s} for y, s in zip(bin_labels, bin_scores)])
-    ci95 = grouped_bootstrap_auc(bin_labels, bin_scores, bin_sources)
-    pr_auc = float(average_precision_score(bin_labels, bin_scores))
-    wet_th_cal = float(cal["defect_thresholds"]["wet"])
-    cm_bin = binary_metrics([
-        (y, (s >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal))
-        for y, s, r in zip(bin_labels, bin_scores, test_rows)
-    ])
-    binary_strict85 = {
-        "samples": len(bin_labels),
-        "positives": int(sum(bin_labels)),
-        "negatives": int(len(bin_labels) - sum(bin_labels)),
-        "auc": round(float(roc_info["auc"]), 6),
-        "pr_auc": round(pr_auc, 6),
-        "auc_ci95": [round(float(ci95[0]), 6), round(float(ci95[1]), 6)],
-        "threshold": cal["binary_threshold"],
-        "accuracy": round(float(cm_bin["accuracy"]), 4),
-        "precision": round(float(cm_bin["precision"]), 4),
-        "recall": round(float(cm_bin["recall"]), 4),
-        "f1": round(float(cm_bin["f1"]), 4),
-        "tp": cm_bin["tp"],
-        "fp": cm_bin["fp"],
-        "fn": cm_bin["fn"],
-        "tn": cm_bin["tn"],
-        "roc_points": downsample_roc_points(roc_info["points"]),
-    }
+        primary_grading = grading_v4
+        primary_defect_rows = test_v4_rows
+    else:
+        binary_v4 = None
+        grading_v4 = None
+        primary_grading = grading_strict85
+        primary_defect_rows = (test_strict85_rows + test_wet_rows) if test_wet_rows else test_strict85_rows
 
-    # 4. Frozen 4-level severity grading evaluation on locked graded test set
-    g_true, g_pred = [], []
-    for r, score in zip(test_rows, bin_scores):
-        gt = int(r["rec"]["grade_level"])
-        if gt < 0:
-            continue
-        is_dmg = (score >= cal["binary_threshold"]) or (float(r["defect_probs"][0]) >= wet_th_cal)
-        pred_g = predict_coral_grade(r["cum_probs"], is_damaged=is_dmg, calibration=cal)
-        g_true.append(gt)
-        g_pred.append(pred_g)
-
-    qwk = float(cohen_kappa_score(g_true, g_pred, weights="quadratic"))
-    macro_f1 = float(f1_score(g_true, g_pred, labels=[0, 1, 2, 3], average="macro", zero_division=0))
-    acc_g = float(np.mean(np.array(g_true) == np.array(g_pred)))
-    cm4 = confusion_matrix(g_true, g_pred, labels=[0, 1, 2, 3]).tolist()
-    p_pc, r_pc, f1_pc, sup_pc = precision_recall_fscore_support(g_true, g_pred, labels=[0, 1, 2, 3], zero_division=0)
-    per_class = {
-        str(i): {
-            "label": GRADE_NAMES[i],
-            "support": int(sup_pc[i]),
-            "precision": round(float(p_pc[i]), 4),
-            "recall": round(float(r_pc[i]), 4),
-            "f1": round(float(f1_pc[i]), 4),
-        }
-        for i in range(4)
-    }
-    grading_test = {
-        "samples": len(g_true),
-        "qwk": round(qwk, 4),
-        "macro_f1": round(macro_f1, 4),
-        "accuracy": round(acc_g, 4),
-        "confusion_matrix": cm4,
-        "per_class": per_class,
-        "min_class_support": int(min(sup_pc)),
-        "note": "对比旧版面积硬阈值规则（QWK = -0.081）；若某等级独立测试样本少于 10 张则标注小样本提示。",
-    }
-
-    # 5. Real wet & collapse dedicated test metrics + strictly separated stress test
+    # 4. Real defect evaluation across ALL 7 defect classes
     def eval_real_defect(name: str, idx: int, rows_pool: list[dict]) -> dict:
         yt, yp = [], []
         for r in rows_pool:
@@ -618,40 +663,44 @@ def main() -> None:
             "status": status,
         }
 
-    wet_eval_pool = (test_rows + test_wet_rows) if test_wet_rows else test_rows
+    defects_v4 = {name: eval_real_defect(name, idx, primary_defect_rows) for idx, name in enumerate(DEFECT_NAMES)}
     wet_collapse_eval = {
-        "collapse_real": eval_real_defect("collapse", 1, test_rows),
-        "wet_real": eval_real_defect("wet", 0, wet_eval_pool),
-        "wet_real_strict85_only": eval_real_defect("wet", 0, test_rows),
-        "wet_stress_test": evaluate_wet_stress_test(test_rows, cal),
+        "collapse_real": defects_v4["collapse"],
+        "wet_real": defects_v4["wet"],
+        "collapse_real_strict85_only": eval_real_defect("collapse", 1, test_strict85_rows),
+        "wet_real_strict85_only": eval_real_defect("wet", 0, test_strict85_rows),
+        "wet_stress_test": evaluate_wet_stress_test(test_strict85_rows, cal),
     }
 
-    # 6. Two-tier overlay coverage (seg-only vs seg+heatmap fallback)
-    ov_seg_only = evaluate_overlay_coverage(test_rows, cal, enable_heatmap=False)
-    ov_two_tier = evaluate_overlay_coverage(test_rows, cal, enable_heatmap=True)
+    # 5. Two-tier overlay coverage on strict-85 localized boxes (seg-only vs seg+heatmap fallback)
+    ov_seg_only = evaluate_overlay_coverage(test_strict85_rows, cal, enable_heatmap=False)
+    ov_two_tier = evaluate_overlay_coverage(test_strict85_rows, cal, enable_heatmap=True)
 
-    # 7. Merge same-backbone ablation table from runs/box-inspect-v2/ablation-report.json
-    abl_path = ROOT / "runs/box-inspect-v2/ablation-report.json"
+    # 6. Merge same-backbone ablation table (both expanded test_v4 and strict-85)
+    abl_path = args.ablation_report if args.ablation_report.is_file() else (ROOT / "runs/box-inspect-v2/ablation-report.json")
     prev_report = {}
     prev_report_path = ROOT / "models" / "eval-v2-report.json"
     if prev_report_path.is_file():
         prev_report = json.loads(prev_report_path.read_text(encoding="utf-8"))
 
-    ablation_rows = []
-    if abl_path.is_file():
-        abl_raw = json.loads(abl_path.read_text(encoding="utf-8"))
-        base_qwk = None
-        name_map = {
-            "rgb_ce_baseline": "Baseline: MobileNetV3-Small RGB 4类CE",
-            "prior_ce_ablation": "+ 物理光谱先验门控融合 (Prior-Fusion)",
-            "box_inspect_v2_full": "+ Concept-Residual CORAL 有序分级",
-        }
-        for v in abl_raw.get("variants", []):
-            ta = v["test_ablation"]
-            if base_qwk is None:
-                base_qwk = ta["qwk"]
-            ablation_rows.append(
-                {
+    def build_ablation_rows(abl_key: str, final_grading: dict, final_binary: dict) -> list[dict]:
+        rows_out = []
+        if abl_path.is_file():
+            abl_raw = json.loads(abl_path.read_text(encoding="utf-8"))
+            base_qwk = None
+            name_map = {
+                "rgb_ce_baseline": "Baseline: MobileNetV3-Small RGB 4类CE",
+                "prior_ce_ablation": "+ 物理光谱先验门控融合 (Prior-Fusion)",
+                "box_inspect_v2_full": "+ Concept-Residual CORAL 有序分级",
+            }
+            for v in abl_raw.get("variants", []):
+                ta = v.get(abl_key) or v.get("test_ablation")
+                if not ta:
+                    continue
+                if base_qwk is None:
+                    base_qwk = ta["qwk"]
+                wet_m = (ta.get("defects") or {}).get("wet") or {}
+                rows_out.append({
                     "key": v["variant"],
                     "label": name_map.get(v["variant"], v["variant"]),
                     "use_prior": v["use_prior"],
@@ -662,39 +711,33 @@ def main() -> None:
                     "macro_f1": ta["macro_f1"],
                     "accuracy": ta["accuracy"],
                     "binary_auc": ta["binary_auc"],
-                    "overlay_note": f"仅分割 {ov_seg_only['covered_gt_instances']}/{ov_seg_only['total_gt_instances']} 实例",
-                }
-            )
-    elif prev_report.get("ablation"):
-        base_qwk = prev_report["ablation"][0].get("qwk", 0.0)
-        for row in prev_report["ablation"]:
-            if row.get("key") != "cvbox_v2_dual_fusion_heatmap":
-                ablation_rows.append({
-                    **row,
+                    "wet_auc": wet_m.get("auc"),
                     "overlay_note": f"仅分割 {ov_seg_only['covered_gt_instances']}/{ov_seg_only['total_gt_instances']} 实例",
                 })
-    if ablation_rows:
-        base_qwk = ablation_rows[0]["qwk"]
-        # Final row: full dual-engine + calibrated fusion + two-tier heatmap fallback
-        delta_cov = ov_two_tier["covered_gt_instances"] - ov_seg_only["covered_gt_instances"]
-        delta_fp = ov_two_tier["intact_false_overlay"] - ov_seg_only["intact_false_overlay"]
-        ablation_rows.append(
-            {
+        if rows_out:
+            base_qwk = rows_out[0]["qwk"]
+            delta_cov = ov_two_tier["covered_gt_instances"] - ov_seg_only["covered_gt_instances"]
+            delta_fp = ov_two_tier["intact_false_overlay"] - ov_seg_only["intact_false_overlay"]
+            rows_out.append({
                 "key": "cvbox_v2_dual_fusion_heatmap",
                 "label": "完整版: 双引擎校准融合 + 两档热图浅色覆盖",
                 "use_prior": True,
                 "use_coral": True,
                 "use_heatmap": True,
-                "qwk": grading_test["qwk"],
-                "delta_qwk": round(grading_test["qwk"] - (base_qwk or 0.0), 4),
-                "macro_f1": grading_test["macro_f1"],
-                "accuracy": grading_test["accuracy"],
-                "binary_auc": binary_strict85["auc"],
+                "qwk": final_grading["qwk"],
+                "delta_qwk": round(final_grading["qwk"] - (base_qwk or 0.0), 4),
+                "macro_f1": final_grading["macro_f1"],
+                "accuracy": final_grading["accuracy"],
+                "binary_auc": final_binary["auc"],
+                "wet_auc": defects_v4["wet"].get("auc"),
                 "overlay_note": f"+{delta_cov} 正确覆盖实例 / +{delta_fp} 完好误覆",
-            }
-        )
+            })
+        return rows_out
 
-    # 8. Load legacy strict-85 ROC baselines (preserving published baseline when runs/ is archived)
+    ablation_strict85 = build_ablation_rows("test_ablation", grading_strict85, binary_strict85)
+    ablation_v4 = build_ablation_rows("test_v4_ablation", grading_v4, binary_v4) if (use_v4 and grading_v4 and binary_v4) else ablation_strict85
+
+    # 7. Preserve legacy strict-85 ROC baselines
     legacy_baselines = dict(prev_report.get("legacy_baselines") or {})
     routed_p = ROOT / "runs/domain-router-bench-v1/domain-routed-detector-evaluation.json"
     if routed_p.is_file():
@@ -712,13 +755,9 @@ def main() -> None:
             "roc_points": downsample_roc_points(od.get("points") or []),
         }
 
-    # Copy annotation-audit-v2.json into docs/ so clean repo keeps reproducible audit JSON
-    audit_src = ANN_DIR / "annotation-audit-v2.json"
-    if audit_src.is_file():
-        shutil.copy2(audit_src, ROOT / "docs" / "annotation-audit-v2.json")
-
     eval_report = {
         "schema": "cvbox-eval-v2-report",
+        "version": args.version,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "models": {
             "seg_name": SEG_V2_ONNX.name,
@@ -727,23 +766,31 @@ def main() -> None:
             "inspect_mb": round(insp_bytes / (1024 * 1024), 2),
         },
         "binary_strict85": binary_strict85,
+        "binary_v4": binary_v4,
         "legacy_baselines": legacy_baselines,
-        "grading_test": grading_test,
+        "grading_test": primary_grading,
+        "grading_strict85": grading_strict85,
+        "grading_v4": grading_v4,
+        "defects_v4": defects_v4,
         "wet_collapse_eval": wet_collapse_eval,
         "overlay_eval": ov_two_tier,
         "overlay_seg_only": ov_seg_only,
-        "ablation": ablation_rows,
+        "ablation": ablation_v4,
+        "ablation_strict85": ablation_strict85,
         "cpu_benchmark": prev_report.get("cpu_benchmark"),
     }
     (ROOT / "models" / "eval-v2-report.json").write_text(
         json.dumps(eval_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print("\n=== FROZEN V2 EVALUATION SUMMARY ===")
+    print("\n=== FROZEN EVALUATION SUMMARY ===")
     print("Strict-85 Binary:", {k: v for k, v in binary_strict85.items() if k != "roc_points"})
-    print("4-Level Grading:", {k: v for k, v in grading_test.items() if k != "per_class"})
-    print("Wet & Collapse:", wet_collapse_eval)
+    print("Strict-85 Grading:", {k: v for k, v in grading_strict85.items() if k != "per_class"})
+    if binary_v4 and grading_v4:
+        print("Expanded V4 Binary:", {k: v for k, v in binary_v4.items() if k != "roc_points"})
+        print("Expanded V4 Grading:", {k: v for k, v in grading_v4.items() if k != "per_class"})
+        print("Expanded V4 Per-Grade:", grading_v4["per_class"])
+    print("All 7 Defects (V4):", defects_v4)
     print("Overlay (two-tier):", ov_two_tier)
-    print("Overlay (seg-only):", ov_seg_only)
 
 
 if __name__ == "__main__":

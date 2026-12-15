@@ -360,6 +360,40 @@ td.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-
 .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
+/* Training Data Showcase & Dual-Cohort Eval */
+.cohort-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; margin-bottom: 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow-xs); backdrop-filter: blur(14px);
+}
+.showcase-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1020px) { .showcase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .showcase-grid { grid-template-columns: 1fr; } }
+.sc-card {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
+  overflow: hidden; display: flex; flex-direction: column;
+  transition: border-color .16s var(--ease), transform .16s var(--ease);
+}
+.sc-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.sc-thumb {
+  width: 100%; height: 142px; object-fit: cover; display: block;
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface-2));
+}
+.sc-placeholder {
+  width: 100%; height: 96px; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface-2));
+  color: var(--ink-2); font-size: 12.5px; font-weight: 600; padding: 10px; text-align: center;
+}
+.sc-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+.sc-title { font-size: 13px; font-weight: 600; color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sc-meta { font-size: 11.5px; color: var(--sub); line-height: 1.45; }
+.growth-row { display: grid; grid-template-columns: 98px 1fr 118px; align-items: center; gap: 10px; margin: 7px 0; font-size: 12.5px; }
+.growth-bars { display: flex; flex-direction: column; gap: 3px; }
+.growth-track { height: 7px; border-radius: 999px; background: var(--bar-track); overflow: hidden; }
+.growth-track i { display: block; height: 100%; border-radius: 999px; }
+.growth-val { font-family: var(--font-num); font-size: 11.5px; text-align: right; color: var(--ink-2); white-space: nowrap; }
+
 /* Mobile camera capture bar & responsive adaptation */
 .capture-actions { display: flex; gap: 12px; align-items: stretch; }
 .capture-btn { min-height: 54px; padding: 0 20px; font-size: 14px; font-weight: 600; border-radius: var(--radius); flex-shrink: 0; }

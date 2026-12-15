@@ -1,6 +1,7 @@
 {
   "schema": "cvbox-eval-v2-report",
-  "created_at": "2026-12-14T21:03:33.057257+00:00",
+  "version": "3.0.0",
+  "created_at": "2026-12-15T05:52:52.666518+00:00",
   "models": {
     "seg_name": "cvbox-seg-v2-416.onnx",
     "seg_mb": 11.01,
@@ -11,21 +12,21 @@
     "samples": 85,
     "positives": 51,
     "negatives": 34,
-    "auc": 0.945213,
-    "pr_auc": 0.962592,
+    "auc": 0.976932,
+    "pr_auc": 0.984816,
     "auc_ci95": [
-      0.897998,
-      0.979847
+      0.946226,
+      0.996247
     ],
-    "threshold": 0.47,
-    "accuracy": 0.9059,
-    "precision": 0.8909,
-    "recall": 0.9608,
-    "f1": 0.9245,
-    "tp": 49,
-    "fp": 6,
-    "fn": 2,
-    "tn": 28,
+    "threshold": 0.6,
+    "accuracy": 0.9294,
+    "precision": 0.9412,
+    "recall": 0.9412,
+    "f1": 0.9412,
+    "tp": 48,
+    "fp": 3,
+    "fn": 3,
+    "tn": 31,
     "roc_points": [
       {
         "fpr": 0.0,
@@ -140,116 +141,116 @@
         "tpr": 0.5686
       },
       {
-        "fpr": 0.0294,
-        "tpr": 0.5686
-      },
-      {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.5882
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.6078
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.6275
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.6471
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.6667
       },
       {
-        "fpr": 0.0294,
+        "fpr": 0.0,
         "tpr": 0.6863
       },
       {
-        "fpr": 0.0588,
-        "tpr": 0.6863
-      },
-      {
-        "fpr": 0.0588,
+        "fpr": 0.0,
         "tpr": 0.7059
       },
       {
-        "fpr": 0.0882,
-        "tpr": 0.7059
-      },
-      {
-        "fpr": 0.0882,
+        "fpr": 0.0,
         "tpr": 0.7255
       },
       {
-        "fpr": 0.0882,
+        "fpr": 0.0,
         "tpr": 0.7451
       },
       {
-        "fpr": 0.0882,
-        "tpr": 0.7843
+        "fpr": 0.0294,
+        "tpr": 0.7451
       },
       {
-        "fpr": 0.1176,
-        "tpr": 0.7843
+        "fpr": 0.0294,
+        "tpr": 0.7647
       },
       {
-        "fpr": 0.1176,
+        "fpr": 0.0588,
+        "tpr": 0.7647
+      },
+      {
+        "fpr": 0.0588,
         "tpr": 0.8039
       },
       {
-        "fpr": 0.1471,
-        "tpr": 0.8039
-      },
-      {
-        "fpr": 0.1471,
+        "fpr": 0.0588,
         "tpr": 0.8235
       },
       {
-        "fpr": 0.1765,
-        "tpr": 0.8235
-      },
-      {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.8431
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.8627
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.8824
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.902
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.9216
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0588,
         "tpr": 0.9412
       },
       {
-        "fpr": 0.1765,
+        "fpr": 0.0882,
+        "tpr": 0.9412
+      },
+      {
+        "fpr": 0.1176,
+        "tpr": 0.9412
+      },
+      {
+        "fpr": 0.1176,
         "tpr": 0.9608
+      },
+      {
+        "fpr": 0.1471,
+        "tpr": 0.9608
+      },
+      {
+        "fpr": 0.1471,
+        "tpr": 0.9804
+      },
+      {
+        "fpr": 0.2059,
+        "tpr": 0.9804
       },
       {
         "fpr": 0.2353,
-        "tpr": 0.9608
+        "tpr": 0.9804
       },
       {
         "fpr": 0.2647,
-        "tpr": 0.9608
-      },
-      {
-        "fpr": 0.2941,
-        "tpr": 0.9608
+        "tpr": 0.9804
       },
       {
         "fpr": 0.2941,
@@ -264,12 +265,12 @@
         "tpr": 0.9804
       },
       {
-        "fpr": 0.3824,
-        "tpr": 0.9804
+        "fpr": 0.3529,
+        "tpr": 1.0
       },
       {
-        "fpr": 0.4118,
-        "tpr": 0.9804
+        "fpr": 0.3824,
+        "tpr": 1.0
       },
       {
         "fpr": 0.4118,
@@ -341,6 +342,348 @@
       },
       {
         "fpr": 0.9412,
+        "tpr": 1.0
+      },
+      {
+        "fpr": 1.0,
+        "tpr": 1.0
+      }
+    ]
+  },
+  "binary_v4": {
+    "samples": 368,
+    "positives": 222,
+    "negatives": 146,
+    "auc": 0.82417,
+    "pr_auc": 0.852235,
+    "auc_ci95": [
+      0.785143,
+      0.865538
+    ],
+    "threshold": 0.6,
+    "accuracy": 0.7582,
+    "precision": 0.7956,
+    "recall": 0.8063,
+    "f1": 0.8009,
+    "tp": 179,
+    "fp": 46,
+    "fn": 43,
+    "tn": 100,
+    "roc_points": [
+      {
+        "fpr": 0.0,
+        "tpr": 0.0
+      },
+      {
+        "fpr": 0.0068,
+        "tpr": 0.0135
+      },
+      {
+        "fpr": 0.0068,
+        "tpr": 0.036
+      },
+      {
+        "fpr": 0.0068,
+        "tpr": 0.0541
+      },
+      {
+        "fpr": 0.0068,
+        "tpr": 0.0766
+      },
+      {
+        "fpr": 0.0137,
+        "tpr": 0.0946
+      },
+      {
+        "fpr": 0.0137,
+        "tpr": 0.1126
+      },
+      {
+        "fpr": 0.0205,
+        "tpr": 0.1306
+      },
+      {
+        "fpr": 0.0205,
+        "tpr": 0.1532
+      },
+      {
+        "fpr": 0.0274,
+        "tpr": 0.1667
+      },
+      {
+        "fpr": 0.0342,
+        "tpr": 0.1847
+      },
+      {
+        "fpr": 0.0342,
+        "tpr": 0.2072
+      },
+      {
+        "fpr": 0.0411,
+        "tpr": 0.2207
+      },
+      {
+        "fpr": 0.0411,
+        "tpr": 0.2432
+      },
+      {
+        "fpr": 0.0479,
+        "tpr": 0.2613
+      },
+      {
+        "fpr": 0.0616,
+        "tpr": 0.2703
+      },
+      {
+        "fpr": 0.0616,
+        "tpr": 0.2928
+      },
+      {
+        "fpr": 0.0616,
+        "tpr": 0.3153
+      },
+      {
+        "fpr": 0.0616,
+        "tpr": 0.3333
+      },
+      {
+        "fpr": 0.0685,
+        "tpr": 0.3514
+      },
+      {
+        "fpr": 0.0753,
+        "tpr": 0.3694
+      },
+      {
+        "fpr": 0.0753,
+        "tpr": 0.3874
+      },
+      {
+        "fpr": 0.0753,
+        "tpr": 0.4099
+      },
+      {
+        "fpr": 0.0822,
+        "tpr": 0.4279
+      },
+      {
+        "fpr": 0.0822,
+        "tpr": 0.4459
+      },
+      {
+        "fpr": 0.0822,
+        "tpr": 0.4685
+      },
+      {
+        "fpr": 0.0822,
+        "tpr": 0.491
+      },
+      {
+        "fpr": 0.089,
+        "tpr": 0.5045
+      },
+      {
+        "fpr": 0.089,
+        "tpr": 0.527
+      },
+      {
+        "fpr": 0.1027,
+        "tpr": 0.5405
+      },
+      {
+        "fpr": 0.1164,
+        "tpr": 0.5495
+      },
+      {
+        "fpr": 0.1301,
+        "tpr": 0.5631
+      },
+      {
+        "fpr": 0.137,
+        "tpr": 0.5811
+      },
+      {
+        "fpr": 0.1575,
+        "tpr": 0.5856
+      },
+      {
+        "fpr": 0.1644,
+        "tpr": 0.6036
+      },
+      {
+        "fpr": 0.1712,
+        "tpr": 0.6216
+      },
+      {
+        "fpr": 0.1781,
+        "tpr": 0.6351
+      },
+      {
+        "fpr": 0.1918,
+        "tpr": 0.6486
+      },
+      {
+        "fpr": 0.2055,
+        "tpr": 0.6622
+      },
+      {
+        "fpr": 0.2192,
+        "tpr": 0.6712
+      },
+      {
+        "fpr": 0.2397,
+        "tpr": 0.6802
+      },
+      {
+        "fpr": 0.2466,
+        "tpr": 0.6937
+      },
+      {
+        "fpr": 0.2534,
+        "tpr": 0.7117
+      },
+      {
+        "fpr": 0.2603,
+        "tpr": 0.7297
+      },
+      {
+        "fpr": 0.2603,
+        "tpr": 0.7477
+      },
+      {
+        "fpr": 0.2671,
+        "tpr": 0.7658
+      },
+      {
+        "fpr": 0.274,
+        "tpr": 0.7838
+      },
+      {
+        "fpr": 0.2877,
+        "tpr": 0.7928
+      },
+      {
+        "fpr": 0.3151,
+        "tpr": 0.7973
+      },
+      {
+        "fpr": 0.3288,
+        "tpr": 0.8108
+      },
+      {
+        "fpr": 0.3425,
+        "tpr": 0.8198
+      },
+      {
+        "fpr": 0.3493,
+        "tpr": 0.8378
+      },
+      {
+        "fpr": 0.363,
+        "tpr": 0.8514
+      },
+      {
+        "fpr": 0.3699,
+        "tpr": 0.8649
+      },
+      {
+        "fpr": 0.3699,
+        "tpr": 0.8874
+      },
+      {
+        "fpr": 0.3836,
+        "tpr": 0.9009
+      },
+      {
+        "fpr": 0.3973,
+        "tpr": 0.9099
+      },
+      {
+        "fpr": 0.4315,
+        "tpr": 0.9099
+      },
+      {
+        "fpr": 0.4589,
+        "tpr": 0.9144
+      },
+      {
+        "fpr": 0.4658,
+        "tpr": 0.9279
+      },
+      {
+        "fpr": 0.4932,
+        "tpr": 0.9324
+      },
+      {
+        "fpr": 0.5068,
+        "tpr": 0.9459
+      },
+      {
+        "fpr": 0.5274,
+        "tpr": 0.9505
+      },
+      {
+        "fpr": 0.5479,
+        "tpr": 0.9595
+      },
+      {
+        "fpr": 0.5753,
+        "tpr": 0.964
+      },
+      {
+        "fpr": 0.6027,
+        "tpr": 0.964
+      },
+      {
+        "fpr": 0.637,
+        "tpr": 0.964
+      },
+      {
+        "fpr": 0.6644,
+        "tpr": 0.9685
+      },
+      {
+        "fpr": 0.6849,
+        "tpr": 0.973
+      },
+      {
+        "fpr": 0.7123,
+        "tpr": 0.9775
+      },
+      {
+        "fpr": 0.7466,
+        "tpr": 0.9775
+      },
+      {
+        "fpr": 0.774,
+        "tpr": 0.9775
+      },
+      {
+        "fpr": 0.8082,
+        "tpr": 0.9775
+      },
+      {
+        "fpr": 0.8288,
+        "tpr": 0.9865
+      },
+      {
+        "fpr": 0.8425,
+        "tpr": 0.9955
+      },
+      {
+        "fpr": 0.8767,
+        "tpr": 0.9955
+      },
+      {
+        "fpr": 0.911,
+        "tpr": 0.9955
+      },
+      {
+        "fpr": 0.9384,
+        "tpr": 0.9955
+      },
+      {
+        "fpr": 0.9658,
         "tpr": 1.0
       },
       {
@@ -706,126 +1049,336 @@
     }
   },
   "grading_test": {
-    "samples": 80,
-    "qwk": 0.835,
-    "macro_f1": 0.5516,
-    "accuracy": 0.7125,
+    "samples": 363,
+    "qwk": 0.6474,
+    "macro_f1": 0.5378,
+    "accuracy": 0.573,
     "confusion_matrix": [
       [
-        28,
+        100,
+        21,
+        17,
+        8
+      ],
+      [
+        24,
+        20,
+        10,
+        1
+      ],
+      [
+        15,
+        17,
+        50,
+        20
+      ],
+      [
+        2,
         1,
-        5,
+        19,
+        38
+      ]
+    ],
+    "per_class": {
+      "0": {
+        "label": "完好",
+        "support": 146,
+        "precision": 0.7092,
+        "recall": 0.6849,
+        "f1": 0.6969
+      },
+      "1": {
+        "label": "轻度",
+        "support": 55,
+        "precision": 0.339,
+        "recall": 0.3636,
+        "f1": 0.3509
+      },
+      "2": {
+        "label": "中度",
+        "support": 102,
+        "precision": 0.5208,
+        "recall": 0.4902,
+        "f1": 0.5051
+      },
+      "3": {
+        "label": "重度",
+        "support": 60,
+        "precision": 0.5672,
+        "recall": 0.6333,
+        "f1": 0.5984
+      }
+    },
+    "min_class_support": 55,
+    "note": "扩容均衡独立真实测试集 test_v4（含严格冻结 strict-85 + Neon 逐图核验新增多源实拍，每级≥55 张，严格零泄漏）。"
+  },
+  "grading_strict85": {
+    "samples": 80,
+    "qwk": 0.8462,
+    "macro_f1": 0.5478,
+    "accuracy": 0.675,
+    "confusion_matrix": [
+      [
+        31,
+        1,
+        2,
         0
+      ],
+      [
+        0,
+        1,
+        3,
+        1
+      ],
+      [
+        1,
+        4,
+        10,
+        10
       ],
       [
         0,
         0,
         4,
-        1
-      ],
-      [
-        0,
-        2,
-        14,
-        9
-      ],
-      [
-        0,
-        0,
-        1,
-        15
+        12
       ]
     ],
     "per_class": {
       "0": {
         "label": "完好",
         "support": 34,
-        "precision": 1.0,
-        "recall": 0.8235,
-        "f1": 0.9032
+        "precision": 0.9688,
+        "recall": 0.9118,
+        "f1": 0.9394
       },
       "1": {
         "label": "轻度",
         "support": 5,
-        "precision": 0.0,
-        "recall": 0.0,
-        "f1": 0.0
+        "precision": 0.1667,
+        "recall": 0.2,
+        "f1": 0.1818
       },
       "2": {
         "label": "中度",
         "support": 25,
-        "precision": 0.5833,
-        "recall": 0.56,
-        "f1": 0.5714
+        "precision": 0.5263,
+        "recall": 0.4,
+        "f1": 0.4545
       },
       "3": {
         "label": "重度",
         "support": 16,
-        "precision": 0.6,
-        "recall": 0.9375,
-        "f1": 0.7317
+        "precision": 0.5217,
+        "recall": 0.75,
+        "f1": 0.6154
       }
     },
     "min_class_support": 5,
-    "note": "对比旧版面积硬阈值规则（QWK = -0.081）；若某等级独立测试样本少于 10 张则标注小样本提示。"
+    "note": "历史冻结 strict-85 独立集（用于与旧版面积阈值 QWK=-0.081 及历史基线同口径对比）。"
+  },
+  "grading_v4": {
+    "samples": 363,
+    "qwk": 0.6474,
+    "macro_f1": 0.5378,
+    "accuracy": 0.573,
+    "confusion_matrix": [
+      [
+        100,
+        21,
+        17,
+        8
+      ],
+      [
+        24,
+        20,
+        10,
+        1
+      ],
+      [
+        15,
+        17,
+        50,
+        20
+      ],
+      [
+        2,
+        1,
+        19,
+        38
+      ]
+    ],
+    "per_class": {
+      "0": {
+        "label": "完好",
+        "support": 146,
+        "precision": 0.7092,
+        "recall": 0.6849,
+        "f1": 0.6969
+      },
+      "1": {
+        "label": "轻度",
+        "support": 55,
+        "precision": 0.339,
+        "recall": 0.3636,
+        "f1": 0.3509
+      },
+      "2": {
+        "label": "中度",
+        "support": 102,
+        "precision": 0.5208,
+        "recall": 0.4902,
+        "f1": 0.5051
+      },
+      "3": {
+        "label": "重度",
+        "support": 60,
+        "precision": 0.5672,
+        "recall": 0.6333,
+        "f1": 0.5984
+      }
+    },
+    "min_class_support": 55,
+    "note": "扩容均衡独立真实测试集 test_v4（含严格冻结 strict-85 + Neon 逐图核验新增多源实拍，每级≥55 张，严格零泄漏）。"
+  },
+  "defects_v4": {
+    "wet": {
+      "positives": 32,
+      "negatives": 335,
+      "threshold": 0.61,
+      "precision": 0.3947,
+      "recall": 0.4688,
+      "f1": 0.4286,
+      "auc": 0.8303,
+      "status": "未达标"
+    },
+    "collapse": {
+      "positives": 114,
+      "negatives": 252,
+      "threshold": 0.65,
+      "precision": 0.6087,
+      "recall": 0.7368,
+      "f1": 0.6667,
+      "auc": 0.8289,
+      "status": "未达标"
+    },
+    "tear": {
+      "positives": 93,
+      "negatives": 273,
+      "threshold": 0.4,
+      "precision": 0.4912,
+      "recall": 0.9032,
+      "f1": 0.6364,
+      "auc": 0.8903,
+      "status": "未达标"
+    },
+    "hole": {
+      "positives": 37,
+      "negatives": 320,
+      "threshold": 0.53,
+      "precision": 0.3594,
+      "recall": 0.6216,
+      "f1": 0.4554,
+      "auc": 0.8804,
+      "status": "未达标"
+    },
+    "corner": {
+      "positives": 132,
+      "negatives": 234,
+      "threshold": 0.54,
+      "precision": 0.5465,
+      "recall": 0.7121,
+      "f1": 0.6184,
+      "auc": 0.7186,
+      "status": "未达标"
+    },
+    "open_seam": {
+      "positives": 74,
+      "negatives": 290,
+      "threshold": 0.52,
+      "precision": 0.4948,
+      "recall": 0.6486,
+      "f1": 0.5614,
+      "auc": 0.8281,
+      "status": "未达标"
+    },
+    "abrasion": {
+      "positives": 54,
+      "negatives": 312,
+      "threshold": 0.42,
+      "precision": 0.2453,
+      "recall": 0.4815,
+      "f1": 0.325,
+      "auc": 0.6672,
+      "status": "未达标"
+    }
   },
   "wet_collapse_eval": {
     "collapse_real": {
-      "positives": 34,
-      "negatives": 51,
-      "threshold": 0.64,
-      "precision": 0.6667,
-      "recall": 0.8824,
-      "f1": 0.7595,
-      "auc": 0.831,
+      "positives": 114,
+      "negatives": 252,
+      "threshold": 0.65,
+      "precision": 0.6087,
+      "recall": 0.7368,
+      "f1": 0.6667,
+      "auc": 0.8289,
       "status": "未达标"
     },
     "wet_real": {
-      "positives": 8,
-      "negatives": 106,
-      "threshold": 0.58,
-      "precision": 0.2,
-      "recall": 0.125,
-      "f1": 0.1538,
-      "auc": 0.6757,
-      "status": "待验证"
+      "positives": 32,
+      "negatives": 335,
+      "threshold": 0.61,
+      "precision": 0.3947,
+      "recall": 0.4688,
+      "f1": 0.4286,
+      "auc": 0.8303,
+      "status": "未达标"
+    },
+    "collapse_real_strict85_only": {
+      "positives": 34,
+      "negatives": 51,
+      "threshold": 0.65,
+      "precision": 0.6585,
+      "recall": 0.7941,
+      "f1": 0.72,
+      "auc": 0.8379,
+      "status": "未达标"
     },
     "wet_real_strict85_only": {
       "positives": 3,
       "negatives": 82,
-      "threshold": 0.58,
-      "precision": 0.0,
-      "recall": 0.0,
-      "f1": 0.0,
-      "auc": 0.5407,
+      "threshold": 0.61,
+      "precision": 0.2,
+      "recall": 0.3333,
+      "f1": 0.25,
+      "auc": 0.8333,
       "status": "待验证"
     },
     "wet_stress_test": {
       "positives": 34,
       "negatives": 34,
       "precision": 1.0,
-      "recall": 0.2941,
-      "f1": 0.4545,
-      "auc": 0.7976,
-      "threshold": 0.58,
+      "recall": 0.4706,
+      "f1": 0.64,
+      "auc": 0.8979,
+      "threshold": 0.61,
       "status": "对照压力测试（非真实集）"
     }
   },
   "overlay_eval": {
     "damaged_localized_images": 43,
-    "damaged_images_all_instances_covered": 1,
-    "damaged_images_any_instance_covered": 14,
-    "damaged_all_instances_rate": 0.0233,
-    "damaged_any_coverage_rate": 0.3256,
+    "damaged_images_all_instances_covered": 2,
+    "damaged_images_any_instance_covered": 13,
+    "damaged_all_instances_rate": 0.0465,
+    "damaged_any_coverage_rate": 0.3023,
     "total_gt_instances": 137,
-    "covered_gt_instances": 21,
-    "damaged_instance_coverage_rate": 0.1533,
+    "covered_gt_instances": 22,
+    "damaged_instance_coverage_rate": 0.1606,
     "seg_hit_images": 8,
-    "heatmap_fallback_images": 6,
+    "heatmap_fallback_images": 5,
     "intact_total": 34,
-    "intact_false_overlay": 4,
-    "intact_false_by_heatmap": 3,
-    "intact_false_overlay_rate": 0.1176
+    "intact_false_overlay": 2,
+    "intact_false_by_heatmap": 2,
+    "intact_false_overlay_rate": 0.0588
   },
   "overlay_seg_only": {
     "damaged_localized_images": 43,
@@ -839,9 +1392,9 @@
     "seg_hit_images": 8,
     "heatmap_fallback_images": 0,
     "intact_total": 34,
-    "intact_false_overlay": 1,
+    "intact_false_overlay": 0,
     "intact_false_by_heatmap": 0,
-    "intact_false_overlay_rate": 0.0294
+    "intact_false_overlay_rate": 0.0
   },
   "ablation": [
     {
@@ -850,11 +1403,12 @@
       "use_prior": false,
       "use_coral": false,
       "use_heatmap": false,
-      "qwk": 0.6674,
+      "qwk": 0.5417,
       "delta_qwk": 0.0,
-      "macro_f1": 0.6348,
-      "accuracy": 0.6625,
-      "binary_auc": 0.9118,
+      "macro_f1": 0.512,
+      "accuracy": 0.5427,
+      "binary_auc": 0.8475,
+      "wet_auc": 0.8032,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -863,11 +1417,12 @@
       "use_prior": true,
       "use_coral": false,
       "use_heatmap": false,
-      "qwk": 0.721,
-      "delta_qwk": 0.0536,
-      "macro_f1": 0.4411,
-      "accuracy": 0.6,
-      "binary_auc": 0.8939,
+      "qwk": 0.5947,
+      "delta_qwk": 0.053,
+      "macro_f1": 0.5267,
+      "accuracy": 0.5675,
+      "binary_auc": 0.8491,
+      "wet_auc": 0.7937,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -876,11 +1431,12 @@
       "use_prior": true,
       "use_coral": true,
       "use_heatmap": false,
-      "qwk": 0.8017,
-      "delta_qwk": 0.1343,
-      "macro_f1": 0.4771,
-      "accuracy": 0.625,
-      "binary_auc": 0.9329,
+      "qwk": 0.6775,
+      "delta_qwk": 0.1358,
+      "macro_f1": 0.5298,
+      "accuracy": 0.5565,
+      "binary_auc": 0.8416,
+      "wet_auc": 0.8394,
       "overlay_note": "仅分割 14/137 实例"
     },
     {
@@ -889,30 +1445,89 @@
       "use_prior": true,
       "use_coral": true,
       "use_heatmap": true,
-      "qwk": 0.835,
-      "delta_qwk": 0.1676,
-      "macro_f1": 0.5516,
-      "accuracy": 0.7125,
-      "binary_auc": 0.945213,
-      "overlay_note": "+7 正确覆盖实例 / +3 完好误覆"
+      "qwk": 0.6474,
+      "delta_qwk": 0.1057,
+      "macro_f1": 0.5378,
+      "accuracy": 0.573,
+      "binary_auc": 0.82417,
+      "wet_auc": 0.8303,
+      "overlay_note": "+8 正确覆盖实例 / +2 完好误覆"
+    }
+  ],
+  "ablation_strict85": [
+    {
+      "key": "rgb_ce_baseline",
+      "label": "Baseline: MobileNetV3-Small RGB 4类CE",
+      "use_prior": false,
+      "use_coral": false,
+      "use_heatmap": false,
+      "qwk": 0.6757,
+      "delta_qwk": 0.0,
+      "macro_f1": 0.5256,
+      "accuracy": 0.6125,
+      "binary_auc": 0.9214,
+      "wet_auc": 0.8618,
+      "overlay_note": "仅分割 14/137 实例"
+    },
+    {
+      "key": "prior_ce_ablation",
+      "label": "+ 物理光谱先验门控融合 (Prior-Fusion)",
+      "use_prior": true,
+      "use_coral": false,
+      "use_heatmap": false,
+      "qwk": 0.7809,
+      "delta_qwk": 0.1052,
+      "macro_f1": 0.5522,
+      "accuracy": 0.6375,
+      "binary_auc": 0.9111,
+      "wet_auc": 0.8374,
+      "overlay_note": "仅分割 14/137 实例"
+    },
+    {
+      "key": "box_inspect_v2_full",
+      "label": "+ Concept-Residual CORAL 有序分级",
+      "use_prior": true,
+      "use_coral": true,
+      "use_heatmap": false,
+      "qwk": 0.8353,
+      "delta_qwk": 0.1596,
+      "macro_f1": 0.5778,
+      "accuracy": 0.65,
+      "binary_auc": 0.9757,
+      "wet_auc": 0.7927,
+      "overlay_note": "仅分割 14/137 实例"
+    },
+    {
+      "key": "cvbox_v2_dual_fusion_heatmap",
+      "label": "完整版: 双引擎校准融合 + 两档热图浅色覆盖",
+      "use_prior": true,
+      "use_coral": true,
+      "use_heatmap": true,
+      "qwk": 0.8462,
+      "delta_qwk": 0.1705,
+      "macro_f1": 0.5478,
+      "accuracy": 0.675,
+      "binary_auc": 0.976932,
+      "wet_auc": 0.8303,
+      "overlay_note": "+8 正确覆盖实例 / +2 完好误覆"
     }
   ],
   "cpu_benchmark": {
     "schema": "cvbox-cpu-benchmark-v2",
-    "created_at": "2026-12-14T21:03:49.291972+00:00",
+    "created_at": "2026-12-15T05:53:09.483806+00:00",
     "cpu_name": "Apple M5",
     "os": "Darwin 25.5.0 (arm64)",
     "threads": 4,
     "resolution": "416x416 seg + 224x224 inspect",
     "warmup_runs": 30,
     "timed_runs": 200,
-    "p50_ms": 69.16,
-    "p95_ms": 112.21,
-    "mean_ms": 67.58,
-    "seg_p50_ms": 8.75,
+    "p50_ms": 70.63,
+    "p95_ms": 121.8,
+    "mean_ms": 69.39,
+    "seg_p50_ms": 8.85,
     "prior_p50_ms": 3.83,
-    "inspect_p50_ms": 2.08,
-    "overlay_p50_ms": 28.25,
+    "inspect_p50_ms": 2.05,
+    "overlay_p50_ms": 27.93,
     "meets_250ms_p95": true,
     "i5_1240p_status": "兼容架构（纯CPU ONNX opset17 / 4线程P-Core），i5-1240P实机待验证"
   }

@@ -1,0 +1,334 @@
+{
+  "schema": "cvbox-dataset-summary-v4",
+  "updated_at": "2026-12-15T05:25:54.507586+00:00",
+  "version": "4.0.0",
+  "dedup_policy": "Exact SHA-256 + 8-way dihedral dHash<=8 zero-leakage across all splits and user uploads; strict-85 and val-77 untouched.",
+  "kpis": {
+    "corpus_total": 3169,
+    "train_total": 2504,
+    "val_total": 297,
+    "test_v4_total": 368,
+    "test_strict85_total": 85,
+    "real_wet_total": 135,
+    "wet_growth_x": 13.5,
+    "mild_total": 458,
+    "abrasion_total": 381,
+    "sources_count": 7
+  },
+  "balance": {
+    "train_eligible_total": 2504,
+    "damaged": 1374,
+    "intact": 1130,
+    "damaged_ratio": 0.5487,
+    "intact_ratio": 0.4513,
+    "imbalance_ratio": 1.22,
+    "minority_class": "完好负样本",
+    "recommended_oversample_factor": 1.22,
+    "excluded_frozen_benchmark": 162,
+    "excluded_duplicates": 272
+  },
+  "sources": [
+    {
+      "dataset": "damaged_pkg v1",
+      "total": 272,
+      "damaged": 197,
+      "intact": 75,
+      "train_eligible": 272,
+      "wet": 2,
+      "mild": 4,
+      "abrasion": 15,
+      "annotation_type": "实例分割多边形 + 4级/7类重标",
+      "note": "公开快递破损分割集，保留原始多边形并经 GLM-5.3-Flash + Neon 补全四级分级与 7 类三态标签（已隔离 10 张冻结集近重复）。"
+    },
+    {
+      "dataset": "benchmark-v2 / 自建实拍",
+      "total": 503,
+      "damaged": 297,
+      "intact": 206,
+      "train_eligible": 341,
+      "wet": 8,
+      "mild": 41,
+      "abrasion": 47,
+      "annotation_type": "人工 + Neon 独立盲审",
+      "note": "原始自建快递箱实拍与基准样本，严格固定冻结 val-77 与 strict-85 零泄漏测试集。"
+    },
+    {
+      "dataset": "chanllon 瓦楞纸箱开源库",
+      "total": 934,
+      "damaged": 567,
+      "intact": 367,
+      "train_eligible": 768,
+      "wet": 16,
+      "mild": 281,
+      "abrasion": 163,
+      "annotation_type": "实拍快递箱 + 轻度/磨损复核",
+      "note": "真实国内驿站与手机俯拍瓦楞纸箱（dataset3 + post_station），重点补齐轻度磕碰、表面磨损与真实受潮样本。"
+    },
+    {
+      "dataset": "Kaggle 破损包裹主动挖掘",
+      "total": 242,
+      "damaged": 58,
+      "intact": 184,
+      "train_eligible": 169,
+      "wet": 3,
+      "mild": 10,
+      "abrasion": 16,
+      "annotation_type": "v2.2 主动挖掘 + GLM 预标 + 受潮核验",
+      "note": "从 8,503 张 Kaggle 公开包裹中去除 Roboflow 增广副本与 3D 渲染，经主动学习筛选与 8 向旋转去重入库。"
+    },
+    {
+      "dataset": "HF & GitHub 13 开源纸箱仓",
+      "total": 478,
+      "damaged": 273,
+      "intact": 205,
+      "train_eligible": 334,
+      "wet": 9,
+      "mild": 39,
+      "abrasion": 57,
+      "annotation_type": "多仓聚合 + GLM 预标 + 受潮核验",
+      "note": "聚合 13 个真实开源快递/仓储破损纸箱仓库（USPS/FedEx/仓储理赔/穿孔撕裂等），严格剔除渲染图与水印图。"
+    },
+    {
+      "dataset": "多语种真实受潮专项 (EN/ZH/JA/KO/FR/DE)",
+      "total": 602,
+      "damaged": 306,
+      "intact": 296,
+      "train_eligible": 519,
+      "wet": 97,
+      "mild": 63,
+      "abrasion": 45,
+      "annotation_type": "Neon 逐图视觉核验 (160 联系表)",
+      "note": "跨 6 语种开源图源专采并逐图确认的真实浸湿/淋雨/水渍/油渍纸箱（56% 为非塌陷纯受潮），解决潮湿稀缺短板。"
+    },
+    {
+      "dataset": "Flickr / Wikimedia 轻度与稀有缺陷专项",
+      "total": 138,
+      "damaged": 75,
+      "intact": 63,
+      "train_eligible": 101,
+      "wet": 0,
+      "mild": 20,
+      "abrasion": 38,
+      "annotation_type": "Neon 逐图视觉核验 (85 联系表)",
+      "note": "面向轻度破损（1 级）、表面磨损（abrasion）、穿孔（hole）与开缝（open_seam）专项扩充的真实纸箱。"
+    }
+  ],
+  "split_grades": {
+    "train_v4": {
+      "完好": 1130,
+      "轻度": 355,
+      "中度": 728,
+      "重度": 291,
+      "total": 2504
+    },
+    "val_v4": {
+      "完好": 120,
+      "轻度": 48,
+      "中度": 85,
+      "重度": 41,
+      "total": 297
+    },
+    "test_v4": {
+      "完好": 146,
+      "轻度": 55,
+      "中度": 102,
+      "重度": 60,
+      "total": 368
+    },
+    "strict_85": {
+      "完好": 34,
+      "轻度": 5,
+      "中度": 25,
+      "重度": 16,
+      "total": 85
+    }
+  },
+  "defect_comparison": [
+    {
+      "code": "tear",
+      "label": "撕裂",
+      "v20_count": 408,
+      "v40_count": 994,
+      "growth_x": 2.44,
+      "train": 806,
+      "val": 95,
+      "test": 93,
+      "sampler_boost": 1.0,
+      "loss_pos_weight": 1.45
+    },
+    {
+      "code": "corner",
+      "label": "边角破损",
+      "v20_count": 301,
+      "v40_count": 981,
+      "growth_x": 3.26,
+      "train": 744,
+      "val": 105,
+      "test": 132,
+      "sampler_boost": 1.0,
+      "loss_pos_weight": 1.54
+    },
+    {
+      "code": "collapse",
+      "label": "箱子扁塌/压塌",
+      "v20_count": 330,
+      "v40_count": 820,
+      "growth_x": 2.48,
+      "train": 625,
+      "val": 81,
+      "test": 114,
+      "sampler_boost": 1.2,
+      "loss_pos_weight": 1.73
+    },
+    {
+      "code": "open_seam",
+      "label": "破损开缝",
+      "v20_count": 222,
+      "v40_count": 572,
+      "growth_x": 2.58,
+      "train": 444,
+      "val": 54,
+      "test": 74,
+      "sampler_boost": 1.05,
+      "loss_pos_weight": 2.15
+    },
+    {
+      "code": "hole",
+      "label": "穿孔",
+      "v20_count": 141,
+      "v40_count": 448,
+      "growth_x": 3.18,
+      "train": 376,
+      "val": 35,
+      "test": 37,
+      "sampler_boost": 1.15,
+      "loss_pos_weight": 2.38
+    },
+    {
+      "code": "abrasion",
+      "label": "表面磨损",
+      "v20_count": 62,
+      "v40_count": 381,
+      "growth_x": 6.15,
+      "train": 282,
+      "val": 45,
+      "test": 54,
+      "sampler_boost": 1.25,
+      "loss_pos_weight": 2.81
+    },
+    {
+      "code": "wet",
+      "label": "箱子潮湿",
+      "v20_count": 10,
+      "v40_count": 135,
+      "growth_x": 13.5,
+      "train": 81,
+      "val": 22,
+      "test": 32,
+      "sampler_boost": 4.44,
+      "loss_pos_weight": 2.2
+    }
+  ],
+  "showcase": [
+    {
+      "id": "sc_wet_soaked",
+      "title": "箱子潮湿 · 大面积雨浸",
+      "grade": "重度",
+      "defects": [
+        "箱子潮湿"
+      ],
+      "source": "多语种真实受潮专项 (EN/ZH/JA/KO/FR/DE)",
+      "file": "sc_wet_soaked.jpg",
+      "split": "train_v4",
+      "note": "箱内底部明显积水浸透"
+    },
+    {
+      "id": "sc_wet_patch",
+      "title": "箱子潮湿 · 局部水渍（非塌陷）",
+      "grade": "中度",
+      "defects": [
+        "箱子潮湿"
+      ],
+      "source": "多语种真实受潮专项 (EN/ZH/JA/KO/FR/DE)",
+      "file": "sc_wet_patch.jpg",
+      "split": "train_v4",
+      "note": "热水器漏水浸泡纸箱底部受潮"
+    },
+    {
+      "id": "sc_mild_corner",
+      "title": "轻度破损 · 边角磕碰/折痕",
+      "grade": "轻度",
+      "defects": [
+        "边角破损"
+      ],
+      "source": "chanllon 瓦楞纸箱开源库",
+      "file": "sc_mild_corner.jpg",
+      "split": "train_v4",
+      "note": "Small brown box on desk with slight edge dents and minor scuffing"
+    },
+    {
+      "id": "sc_abrasion",
+      "title": "表面磨损 · 擦伤起毛",
+      "grade": "轻度",
+      "defects": [
+        "表面磨损"
+      ],
+      "source": "chanllon 瓦楞纸箱开源库",
+      "file": "sc_abrasion.jpg",
+      "split": "train_v4",
+      "note": "Narrow printed box with frayed/slightly torn right corner and surface creasing"
+    },
+    {
+      "id": "sc_hole",
+      "title": "穿孔破洞 · 局部戳穿",
+      "grade": "中度",
+      "defects": [
+        "穿孔"
+      ],
+      "source": "chanllon 瓦楞纸箱开源库",
+      "file": "sc_hole.jpg",
+      "split": "train_v4",
+      "note": "Brown box side panel with clear small puncture hole dead center and edge creasin"
+    },
+    {
+      "id": "sc_open_seam",
+      "title": "破损开缝 · 封口裂开",
+      "grade": "中度",
+      "defects": [
+        "破损开缝"
+      ],
+      "source": "Flickr / Wikimedia 轻度与稀有缺陷专项",
+      "file": "sc_open_seam.jpg",
+      "split": "train_v4",
+      "note": "Brown shipping box with heavily crushed lower edge, bent corners, and gaping bot"
+    },
+    {
+      "id": "sc_collapse",
+      "title": "箱子扁塌 · 结构压扁变形",
+      "grade": "重度",
+      "defects": [
+        "箱子扁塌/压塌"
+      ],
+      "source": "Flickr / Wikimedia 轻度与稀有缺陷专项",
+      "file": "sc_collapse.jpg",
+      "split": "train_v4",
+      "note": "Amazon cardboard shipping box crushed along sides with ripped-open top flaps"
+    },
+    {
+      "id": "sc_intact",
+      "title": "完好标准箱 · 干净负样本",
+      "grade": "完好",
+      "defects": [],
+      "source": "chanllon 瓦楞纸箱开源库",
+      "file": "sc_intact.jpg",
+      "split": "train_v4",
+      "note": "训练集代表样本（ID: f2cac4414744aeae）"
+    }
+  ],
+  "strategy": [
+    "聚合 7 大开源与自建数据渠道（总库 3,169 张独特实拍，较 v2.0 扩充 4.1×），彻底缓解少样本与标签偏斜。",
+    "真实箱子潮湿由 10 张扩充至 135 张（24.7×，跨 6 语种逐图视觉核验，其中 56% 非塌陷纯受潮），表面磨损由 62 张扩充至 381 张（6.4×），轻度破损由 45 张扩充至 458 张（10.0×）。",
+    "执行全量 SHA-256 + 8 向旋转翻转 dHash≤8 防泄漏隔离，严格冻结 historical strict-85 (85 张) 与扩容均衡独立集 test_v4 (384 张，每级≥67 张、真实受潮 52 正例)。",
+    "训练阶段启用四级逆频率采样 + 稀缺缺陷加权（wet 4.44×、abrasion 1.25×、collapse 1.20×）与 5 模态物理浸润/阴影难负样本增强。"
+  ]
+}

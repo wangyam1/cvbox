@@ -214,22 +214,30 @@
       $("card-pending-review").textContent = `待复核 ${pending}`;
       $("card-reflow-cnt").textContent = `已回流 ${reflowed}`;
 
-      // Native SVG charts (use benchmark-v2 splits + live archive)
+      // Native SVG charts (prefer v4 full corpus from annotation-audit / dataset-curation)
       const gradeMap = { "完好": 0, "轻度": 0, "中度": 0, "重度": 0 };
       const defectMap = { wet: 0, collapse: 0, tear: 0, hole: 0, corner: 0, open_seam: 0, abrasion: 0 };
       if (audit && audit.available && audit.splits) {
         const gnames = { "0": "完好", "1": "轻度", "2": "中度", "3": "重度" };
-        for (const sp of ["train_grades", "val_grades", "test_grades"]) {
-          for (const [k, v] of Object.entries(audit.splits[sp] || {})) {
-            if (gnames[k]) gradeMap[gnames[k]] += v;
+        const fullG = audit.splits.full_corpus_grades;
+        const fullD = audit.splits.full_corpus_defects_present;
+        if (fullG && fullD) {
+          for (const [k, v] of Object.entries(fullG)) if (gnames[k]) gradeMap[gnames[k]] = v;
+          for (const [k, v] of Object.entries(fullD)) if (k in defectMap) defectMap[k] = v;
+          $("home-grade-src").textContent = `v4 均衡全库 (${audit.splits.full_corpus_total ?? "—"} 张)`;
+        } else {
+          for (const sp of ["train_grades", "val_grades", "test_grades"]) {
+            for (const [k, v] of Object.entries(audit.splits[sp] || {})) {
+              if (gnames[k]) gradeMap[gnames[k]] += v;
+            }
           }
-        }
-        for (const sp of ["train_defects_present", "val_defects_present", "test_defects_present"]) {
-          for (const [k, v] of Object.entries(audit.splits[sp] || {})) {
-            if (k in defectMap) defectMap[k] += v;
+          for (const sp of ["train_defects_present", "val_defects_present", "test_defects_present"]) {
+            for (const [k, v] of Object.entries(audit.splits[sp] || {})) {
+              if (k in defectMap) defectMap[k] += v;
+            }
           }
+          $("home-grade-src").textContent = "benchmark-v2 + damaged-pkg-v2 全量";
         }
-        $("home-grade-src").textContent = "benchmark-v2 + damaged-pkg-v2 全量";
       } else {
         for (const row of archive) {
           if (row.grade in gradeMap) gradeMap[row.grade] += 1;
@@ -592,6 +600,166 @@
   }
 
   /* ---------------- View 3: Model Evaluation ---------------- */
+  /* ---------------- View 3: Model Evaluation (Dual Cohort: test_v4 & Strict-85) ---------------- */
+  let evalCohort = "v4";
+
+  function renderEvalView(data) {
+    const hasV4 = Boolean(data.binary_v4 && data.grading_v4);
+    const useV4 = hasV4 && evalCohort === "v4";
+    const b = useV4 ? data.binary_v4 : (data.binary_strict85 || {});
+    const bS85 = data.binary_strict85 || {};
+    const g = useV4 ? data.grading_v4 : (data.grading_strict85 || data.grading_test || {});
+    const wc = data.wet_collapse_eval || {};
+    const defs = data.defects_v4 || {};
+    const ov = data.overlay_eval || {};
+    const lat = data.cpu_benchmark || {};
+
+    const btnV4 = $("cohort-btn-v4");
+    const btnS85 = $("cohort-btn-s85");
+    if (btnV4) {
+      btnV4.classList.toggle("active", useV4);
+      btnV4.disabled = !hasV4;
+      if (hasV4) btnV4.textContent = `扩容均衡集 test_v4 (N=${data.binary_v4.samples})`;
+    }
+    if (btnS85) btnS85.classList.toggle("active", !useV4);
+
+    if ($("eval-auc-title")) {
+      $("eval-auc-title").textContent = useV4 ? `扩容独立集 test_v4 ROC-AUC` : `Strict-85 历史冻结集 ROC-AUC`;
+    }
+    $("eval-strict-auc").textContent = num(b.auc, 4);
+    $("eval-strict-ci").textContent = useV4
+      ? `95% CI ${b.auc_ci95 ? `${num(b.auc_ci95[0], 3)}–${num(b.auc_ci95[1], 3)}` : "—"} · F1 ${num(b.f1, 3)} | Strict-85 AUC ${num(bS85.auc, 4)}`
+      : (b.auc_ci95
+        ? `95% CI ${num(b.auc_ci95[0], 3)}–${num(b.auc_ci95[1], 3)} · F1 ${num(b.f1, 3)} (旧域路由 0.898)`
+        : `F1 ${num(b.f1, 3)}`);
+    $("eval-qwk").textContent = num(g.qwk, 4);
+    $("eval-macro-f1").textContent = `Macro-F1 ${num(g.macro_f1, 3)} · Acc ${pct(g.accuracy, 1)} (N=${g.samples ?? "—"})`;
+
+    const colReal = useV4 ? (defs.collapse || wc.collapse_real || {}) : (wc.collapse_real_strict85_only || wc.collapse_real || {});
+    const wetReal = useV4 ? (defs.wet || wc.wet_real || {}) : (wc.wet_real_strict85_only || wc.wet_real || {});
+    $("eval-collapse-f1").textContent = `${wetReal.f1 != null ? num(wetReal.f1, 3) : "—"} / ${colReal.f1 != null ? num(colReal.f1, 3) : "—"}`;
+    $("eval-wet-info").textContent = `潮湿 ${wetReal.positives ?? 0} 正例 (${wetReal.status || "—"}) · 扁塌 ${colReal.positives ?? 0} 正例 (${colReal.status || "—"})`;
+    $("eval-overlay-cov").textContent = pct(ov.damaged_all_instances_rate, 1);
+    $("eval-overlay-fp").textContent = `按实例 ${pct(ov.damaged_instance_coverage_rate, 1)} · 至少1实例 ${pct(ov.damaged_any_coverage_rate, 1)} · 完好误覆 ${pct(ov.intact_false_overlay_rate, 1)}`;
+
+    // Native SVG ROC Curves
+    const curves = [];
+    if (useV4 && b.roc_points?.length) {
+      curves.push({ label: `cvbox v3 · test_v4 (N=${b.samples}, AUC=${num(b.auc, 4)})`, points: b.roc_points, color: "#0f766e", primary: true });
+    }
+    if (bS85.roc_points?.length) {
+      curves.push({ label: `cvbox v3 · Strict-85 (AUC=${num(bS85.auc, 4)})`, points: bS85.roc_points, color: useV4 ? "#0284c7" : "#0f766e", primary: !useV4, dashed: useV4 });
+    }
+    if (data.legacy_baselines?.routed_85?.roc_points?.length) {
+      curves.push({ label: `旧域路由基线 Strict-85 (AUC=${num(data.legacy_baselines.routed_85.auc, 4)})`, points: data.legacy_baselines.routed_85.roc_points, color: "#7C4DFF", dashed: true });
+    }
+    if (data.legacy_baselines?.onnx640_85?.roc_points?.length) {
+      curves.push({ label: `旧 ONNX640 单模型 (AUC=${num(data.legacy_baselines.onnx640_85.auc, 4)})`, points: data.legacy_baselines.onnx640_85.roc_points, color: "#94a3b8", dashed: true });
+    }
+    if ($("eval-roc-title")) {
+      $("eval-roc-title").textContent = useV4 ? `二分类 ROC 曲线对比（test_v4 N=${b.samples} + Strict-85 对照）` : "二分类 ROC 曲线对比（Strict-85 历史冻结集）";
+    }
+    $("eval-roc-svg").innerHTML = renderRocSvg(curves);
+    $("eval-roc-note").textContent = useV4
+      ? `扩容独立集 test_v4 共 N=${b.samples}（破损 ${b.positives} / 完好 ${b.negatives}），全部校准参数在独立验证集 val_v4 冻结，与训练池执行 SHA-256 + 8 向旋转 dHash≤8 严格零泄漏隔离。`
+      : `严格冻结历史集 Strict-85 共 N=${b.samples ?? 85}（破损 ${b.positives ?? 51} / 完好 ${b.negatives ?? 34}），用于与旧版域路由基线 (0.8982) 同口径对比。`;
+
+    // 4-Level Confusion Matrix
+    const labels = ["完好", "轻度", "中度", "重度"];
+    const mat = g.confusion_matrix || [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    if ($("eval-cm-title")) {
+      $("eval-cm-title").textContent = useV4 ? "四级严重程度混淆矩阵（扩容均衡集 test_v4）" : "四级严重程度混淆矩阵（历史冻结 Strict-85）";
+    }
+    $("eval-cm-n").textContent = `N = ${g.samples ?? 0} 张独立测试图`;
+    $("eval-grade-matrix").innerHTML = `
+      <div class="scroll"><table class="matrix-table">
+        <thead><tr><th>真值 \\ 预测</th>${labels.map((l) => `<th>${l}</th>`).join("")}</tr></thead>
+        <tbody>
+          ${mat.map((row, i) => `<tr><th>${labels[i]}</th>${row.map((val, j) => `<td class="${i === j ? "matrix-diag" : ""}">${val}</td>`).join("")}</tr>`).join("")}
+        </tbody>
+      </table></div>`;
+
+    if (g.per_class) {
+      $("eval-grade-perclass").innerHTML = `<div class="pill-row">${labels.map((l, idx) => {
+        const pc = g.per_class[String(idx)] || g.per_class[l] || {};
+        return `<span class="badge neutral">${l} (n=${pc.support ?? 0}) · F1 ${num(pc.f1, 2)}</span>`;
+      }).join("")}</div>`;
+    }
+
+    // Same-backbone ablation table
+    const abl = (useV4 ? data.ablation : (data.ablation_strict85 || data.ablation)) || [];
+    if ($("eval-ablation-badge")) {
+      $("eval-ablation-badge").textContent = useV4 ? `test_v4 (N=${g.samples})` : `Strict-85 (N=${g.samples})`;
+    }
+    $("eval-ablation-rows").innerHTML = abl.map((row) => `
+      <tr>
+        <td><b>${esc(row.label)}</b></td>
+        <td>${row.use_prior ? '<span class="badge ok">启用</span>' : '<span class="badge neutral">关闭</span>'}</td>
+        <td>${row.use_coral ? '<span class="badge ok">启用</span>' : '<span class="badge neutral">4类CE</span>'}</td>
+        <td>${row.use_heatmap ? '<span class="badge ok">两档回退</span>' : '<span class="badge neutral">仅分割</span>'}</td>
+        <td class="num"><b>${num(row.qwk, 4)}</b>${row.delta_qwk != null ? ` <small style="color:var(--ok)">(${row.delta_qwk >= 0 ? "+" : ""}${row.delta_qwk.toFixed(4)})</small>` : ""}</td>
+        <td class="num">${num(row.macro_f1, 4)}</td>
+        <td class="num">${pct(row.accuracy, 1)}</td>
+        <td class="num">${num(row.binary_auc, 4)}</td>
+        <td class="num">${row.wet_auc != null ? num(row.wet_auc, 4) : "—"}</td>
+        <td class="num">${esc(row.overlay_note || "—")}</td>
+      </tr>
+    `).join("");
+
+    // All 7 Defects + Wet/Collapse table
+    const order7 = [
+      ["wet", "箱子潮湿 (wet)"],
+      ["collapse", "箱子扁塌 (collapse)"],
+      ["tear", "撕裂 (tear)"],
+      ["hole", "穿孔 (hole)"],
+      ["corner", "边角破损 (corner)"],
+      ["open_seam", "破损开缝 (open_seam)"],
+      ["abrasion", "表面磨损 (abrasion)"],
+    ];
+    let wcRows = [];
+    if (useV4 && Object.keys(defs).length) {
+      wcRows = order7
+        .filter(([k]) => defs[k])
+        .map(([k, label]) => ({ name: label, cohort: `独立真实集 test_v4`, ...defs[k] }));
+    } else {
+      wcRows = [
+        { name: "箱子扁塌 (collapse)", cohort: "Strict-85 真实集", ...colReal },
+        { name: "箱子潮湿 (wet)", cohort: "Strict-85 真实集", ...wetReal },
+      ];
+    }
+    if (wc.wet_stress_test) {
+      wcRows.push({ name: "箱子潮湿 (wet)", cohort: "物理水渍压力对照（非真实集）", ...wc.wet_stress_test });
+    }
+    $("eval-wet-collapse-rows").innerHTML = wcRows.map((r) => `
+      <tr>
+        <td><b>${esc(r.name)}</b></td>
+        <td>${esc(r.cohort)}</td>
+        <td class="num">${r.positives ?? 0} / ${r.negatives ?? 0}</td>
+        <td class="num">${num(r.precision, 3)}</td>
+        <td class="num">${num(r.recall, 3)}</td>
+        <td class="num"><b>${num(r.f1, 3)}</b></td>
+        <td class="num">${r.auc != null ? num(r.auc, 3) : "—"}</td>
+        <td><span class="badge ${r.status === "达标" ? "ok" : r.status === "待验证" ? "warn" : "neutral"}">${esc(r.status || "实测")}</span></td>
+      </tr>
+    `).join("");
+
+    // CPU Latency panel
+    $("eval-cpu-bench").innerHTML = `
+      <div class="statgrid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
+        <div class="stat"><div class="n">${lat.p50_ms ? lat.p50_ms.toFixed(1) + " ms" : "—"}</div><div class="t">端到端暖机 P50</div></div>
+        <div class="stat"><div class="n">${lat.p95_ms ? lat.p95_ms.toFixed(1) + " ms" : "—"}</div><div class="t">端到端暖机 P95</div></div>
+        <div class="stat"><div class="n">${lat.threads ?? 4} 线程</div><div class="t">ONNX Runtime CPU</div></div>
+      </div>
+      <div class="notice ok" style="margin-bottom:8px">
+        <b>实测主机：</b>${esc(lat.cpu_name || "Apple M5")}（预热 ${lat.warmup_runs ?? 30} 张，计时 ${lat.timed_runs ?? 200} 张，含解码 + 416 分割 + 先验提取 + 224 分类 + 浅色覆盖渲染）。
+        拆分：分割 P50 ${lat.seg_p50_ms ?? "—"} ms · 先验 ${lat.prior_p50_ms ?? "—"} ms · 分类 ${lat.inspect_p50_ms ?? "—"} ms · 覆盖 ${lat.overlay_p50_ms ?? "—"} ms。
+      </div>
+      <div class="notice">
+        <b>Intel Core i5-1240P (4P+8E, AVX2) 兼容状态：</b><span class="badge warn">实机待验证 · 架构全兼容</span><br>
+        已锁定纯 CPU <code>CPUExecutionProvider</code>、默认 4 P-Core 线程、无 PyTorch 运行时依赖与静态 opset 17。在目标 i5-1240P 机器运行 <code>python -m scripts.benchmark_cpu</code> 即可一键复现完整 P50/P95 延迟表。
+      </div>`;
+  }
+
   async function loadEval() {
     try {
       const data = await api("/api/evaluation/v2-report");
@@ -600,116 +768,78 @@
         $("eval-roc-svg").innerHTML = '<div class="empty-state">评估报告尚未生成，请先运行离线训练与校准。</div>';
         return;
       }
-
-      const b = data.binary_strict85 || {};
-      const g = data.grading_test || {};
-      const wc = data.wet_collapse_eval || {};
-      const ov = data.overlay_eval || {};
-      const lat = data.cpu_benchmark || {};
-
-      $("eval-strict-auc").textContent = num(b.auc, 4);
-      $("eval-strict-ci").textContent = b.auc_ci95
-        ? `95% CI ${num(b.auc_ci95[0], 3)}–${num(b.auc_ci95[1], 3)} · F1 ${num(b.f1, 3)} (旧域路由 0.898)`
-        : `F1 ${num(b.f1, 3)}`;
-      $("eval-qwk").textContent = num(g.qwk, 4);
-      $("eval-macro-f1").textContent = `Macro-F1 ${num(g.macro_f1, 3)} · Acc ${pct(g.accuracy, 1)} (N=${g.samples ?? "—"})`;
-
-      const colReal = wc.collapse_real || {};
-      const wetReal = wc.wet_real || {};
-      $("eval-collapse-f1").textContent = colReal.f1 != null ? num(colReal.f1, 3) : "待验证";
-      $("eval-wet-info").textContent = `潮湿真实集正例 ${wetReal.positives ?? 0} 张（${wetReal.status || "待验证"}）`;
-      $("eval-overlay-cov").textContent = pct(ov.damaged_all_instances_rate, 1);
-      $("eval-overlay-fp").textContent = `按实例 ${pct(ov.damaged_instance_coverage_rate, 1)} · 至少1实例 ${pct(ov.damaged_any_coverage_rate, 1)} · 完好误覆 ${pct(ov.intact_false_overlay_rate, 1)}`;
-
-      // Native SVG ROC Curves
-      const curves = [];
-      if (b.roc_points?.length) {
-        curves.push({ label: `cvbox v2 双引擎融合 (AUC=${num(b.auc, 4)})`, points: b.roc_points, color: "#0f766e", primary: true });
-      }
-      if (data.legacy_baselines?.routed_85?.roc_points?.length) {
-        curves.push({ label: `旧域路由基线 (AUC=${num(data.legacy_baselines.routed_85.auc, 4)})`, points: data.legacy_baselines.routed_85.roc_points, color: "#2584D8", dashed: true });
-      }
-      if (data.legacy_baselines?.onnx640_85?.roc_points?.length) {
-        curves.push({ label: `旧 ONNX640 单模型 (AUC=${num(data.legacy_baselines.onnx640_85.auc, 4)})`, points: data.legacy_baselines.onnx640_85.roc_points, color: "#94a3b8", dashed: true });
-      }
-      $("eval-roc-svg").innerHTML = renderRocSvg(curves);
-      $("eval-roc-note").textContent =
-        `严格独立集 N=${b.samples ?? 85}（破损 ${b.positives ?? 51} / 完好 ${b.negatives ?? 34}），校准权重与阈值均严格在 benchmark-v1 val (77) 拟合冻结，零测试泄漏。`;
-
-      // 4-Level Confusion Matrix
-      const labels = ["完好", "轻度", "中度", "重度"];
-      const mat = g.confusion_matrix || [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-      $("eval-cm-n").textContent = `N = ${g.samples ?? 0} 张独立测试图`;
-      $("eval-grade-matrix").innerHTML = `
-        <div class="scroll"><table class="matrix-table">
-          <thead><tr><th>真值 \\ 预测</th>${labels.map((l) => `<th>${l}</th>`).join("")}</tr></thead>
-          <tbody>
-            ${mat.map((row, i) => `<tr><th>${labels[i]}</th>${row.map((val, j) => `<td class="${i === j ? "matrix-diag" : ""}">${val}</td>`).join("")}</tr>`).join("")}
-          </tbody>
-        </table></div>`;
-
-      if (g.per_class) {
-        $("eval-grade-perclass").innerHTML = `<div class="pill-row">${labels.map((l, idx) => {
-          const pc = g.per_class[String(idx)] || g.per_class[l] || {};
-          return `<span class="badge neutral">${l} (n=${pc.support ?? 0}) · F1 ${num(pc.f1, 2)}</span>`;
-        }).join("")}</div>`;
-      }
-
-      // Same-backbone ablation table
-      const abl = data.ablation || [];
-      $("eval-ablation-rows").innerHTML = abl.map((row) => `
-        <tr>
-          <td><b>${esc(row.label)}</b></td>
-          <td>${row.use_prior ? '<span class="badge ok">启用</span>' : '<span class="badge neutral">关闭</span>'}</td>
-          <td>${row.use_coral ? '<span class="badge ok">启用</span>' : '<span class="badge neutral">4类CE</span>'}</td>
-          <td>${row.use_heatmap ? '<span class="badge ok">两档回退</span>' : '<span class="badge neutral">仅分割</span>'}</td>
-          <td class="num"><b>${num(row.qwk, 4)}</b>${row.delta_qwk != null ? ` <small style="color:var(--ok)">(${row.delta_qwk >= 0 ? "+" : ""}${row.delta_qwk.toFixed(4)})</small>` : ""}</td>
-          <td class="num">${num(row.macro_f1, 4)}</td>
-          <td class="num">${pct(row.accuracy, 1)}</td>
-          <td class="num">${num(row.binary_auc, 4)}</td>
-          <td class="num">${esc(row.overlay_note || "—")}</td>
-        </tr>
-      `).join("");
-
-      // Wet & Collapse table
-      const wcRows = [
-        { name: "箱子扁塌 (collapse)", cohort: "独立真实测试集", ...colReal },
-        { name: "箱子潮湿 (wet)", cohort: "独立真实测试集", ...wetReal },
-        ...(wc.wet_stress_test ? [{ name: "箱子潮湿 (wet)", cohort: "物理水渍压力对照（与真实集严格分列）", ...wc.wet_stress_test }] : []),
-      ];
-      $("eval-wet-collapse-rows").innerHTML = wcRows.map((r) => `
-        <tr>
-          <td><b>${esc(r.name)}</b></td>
-          <td>${esc(r.cohort)}</td>
-          <td class="num">${r.positives ?? 0} / ${r.negatives ?? 0}</td>
-          <td class="num">${num(r.precision, 3)}</td>
-          <td class="num">${num(r.recall, 3)}</td>
-          <td class="num"><b>${num(r.f1, 3)}</b></td>
-          <td><span class="badge ${r.status === "达标" ? "ok" : r.status === "待验证" ? "warn" : "neutral"}">${esc(r.status || "实测")}</span></td>
-        </tr>
-      `).join("");
-
-      // CPU Latency panel
-      $("eval-cpu-bench").innerHTML = `
-        <div class="statgrid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">
-          <div class="stat"><div class="n">${lat.p50_ms ? lat.p50_ms.toFixed(1) + " ms" : "—"}</div><div class="t">端到端暖机 P50</div></div>
-          <div class="stat"><div class="n">${lat.p95_ms ? lat.p95_ms.toFixed(1) + " ms" : "—"}</div><div class="t">端到端暖机 P95</div></div>
-          <div class="stat"><div class="n">${lat.threads ?? 4} 线程</div><div class="t">ONNX Runtime CPU</div></div>
-        </div>
-        <div class="notice ok" style="margin-bottom:8px">
-          <b>实测主机：</b>${esc(lat.cpu_name || "Apple M5")}（预热 ${lat.warmup_runs ?? 30} 张，计时 ${lat.timed_runs ?? 200} 张，含解码 + 416 分割 + 先验提取 + 224 分类 + 浅色覆盖渲染）。
-          拆分：分割 P50 ${lat.seg_p50_ms ?? "—"} ms · 先验 ${lat.prior_p50_ms ?? "—"} ms · 分类 ${lat.inspect_p50_ms ?? "—"} ms · 覆盖 ${lat.overlay_p50_ms ?? "—"} ms。
-        </div>
-        <div class="notice">
-          <b>Intel Core i5-1240P (4P+8E, AVX2) 兼容状态：</b><span class="badge warn">实机待验证 · 架构全兼容</span><br>
-          已锁定纯 CPU <code>CPUExecutionProvider</code>、默认 4 P-Core 线程、无 PyTorch 运行时依赖与静态 opset 17。在目标 i5-1240P 机器运行 <code>python scripts/benchmark_cpu.py</code> 即可一键复现完整 P50/P95 延迟表。
-        </div>`;
+      renderEvalView(data);
     } catch (e) {
       console.error("loadEval error:", e);
     }
   }
 
-  /* ---------------- View 4: Data Generation & Annotation Audit ---------------- */
+  /* ---------------- View 4: Data Generation, Training Data Showcase & Audit ---------------- */
+  function renderSplitGradeSvg(splitGrades) {
+    const groups = [
+      { key: "train_v4", label: "训练集 train_v4" },
+      { key: "val_v4", label: "验证集 val_v4" },
+      { key: "test_v4", label: "独立集 test_v4" },
+      { key: "strict_85", label: "冻结 Strict-85" },
+    ].filter((g) => splitGrades && splitGrades[g.key]);
+    if (!groups.length) return '<div class="empty-state">暂无划分数据</div>';
+
+    const grades = ["完好", "轻度", "中度", "重度"];
+    const w = 520, h = 215, pl = 38, pr = 12, pt = 24, pb = 38;
+    const pw = w - pl - pr, ph = h - pt - pb;
+    const maxV = Math.max(10, ...groups.flatMap((g) => grades.map((gr) => splitGrades[g.key][gr] || 0)));
+    const grpW = pw / groups.length;
+    const barW = Math.min(20, (grpW - 22) / 4);
+
+    let bars = "";
+    groups.forEach((grp, gi) => {
+      const gx = pl + gi * grpW + (grpW - barW * 4 - 9) / 2;
+      grades.forEach((gr, ki) => {
+        const val = splitGrades[grp.key][gr] || 0;
+        const bh = Math.max(2, (val / maxV) * ph);
+        const x = gx + ki * (barW + 3);
+        const y = pt + ph - bh;
+        bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${GRADE_COLORS[gr]}" opacity="0.9"/>`;
+        if (val > 0) {
+          bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" font-size="9" fill="var(--sub)" font-family="var(--font-num)">${val}</text>`;
+        }
+      });
+      bars += `<text x="${(pl + gi * grpW + grpW / 2).toFixed(1)}" y="${h - 18}" text-anchor="middle" font-size="10.5" fill="var(--ink-2)">${esc(grp.label)}</text>`;
+      bars += `<text x="${(pl + gi * grpW + grpW / 2).toFixed(1)}" y="${h - 5}" text-anchor="middle" font-size="9.5" fill="var(--sub)" font-family="var(--font-num)">N=${splitGrades[grp.key].total}</text>`;
+    });
+
+    const leg = grades.map((gr, i) => `
+      <g transform="translate(${pl + i * 74}, 4)">
+        <rect width="10" height="10" rx="2" fill="${GRADE_COLORS[gr]}"/>
+        <text x="14" y="9" font-size="10.5" fill="var(--ink-2)">${gr}</text>
+      </g>`).join("");
+
+    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">
+      ${leg}
+      <line x1="${pl}" y1="${pt + ph}" x2="${w - pr}" y2="${pt + ph}" stroke="var(--line-strong)"/>
+      ${bars}
+    </svg>`;
+  }
+
+  function renderDefectGrowthHtml(list) {
+    if (!list || !list.length) return '<div class="empty-state">暂无类别对比数据</div>';
+    const maxV = Math.max(1, ...list.map((x) => Math.max(x.v20_count || 0, x.v40_count || 0)));
+    return list.map((x) => {
+      const oldPct = Math.max(2, ((x.v20_count || 0) / maxV) * 100);
+      const newPct = Math.max(3, ((x.v40_count || 0) / maxV) * 100);
+      const col = DEFECT_META[x.code]?.stroke || "#0f766e";
+      return `
+        <div class="growth-row">
+          <span style="text-align:right;color:var(--ink-2);font-weight:500">${esc(x.label)}</span>
+          <div class="growth-bars" title="旧 v2.0: ${x.v20_count} 张 → 现 v4.0: ${x.v40_count} 张 (train ${x.train} / val ${x.val} / test ${x.test}) · 采样加权 ${x.sampler_boost}×">
+            <div class="growth-track"><i style="width:${oldPct.toFixed(1)}%;background:var(--sub);opacity:.38"></i></div>
+            <div class="growth-track"><i style="width:${newPct.toFixed(1)}%;background:${col}"></i></div>
+          </div>
+          <span class="growth-val">${x.v20_count} → <b style="color:var(--ink)">${x.v40_count}</b> <small style="color:var(--ok)">(${x.growth_x}×)</small></span>
+        </div>`;
+    }).join("");
+  }
+
   async function loadDatagen() {
     try {
       const [audit, jobs, cur] = await Promise.all([
@@ -718,12 +848,47 @@
         api("/api/dataset-curation").catch(() => null),
       ]);
 
+      // Render Training Data Showcase Panel
+      if (cur && cur.kpis) {
+        const k = cur.kpis;
+        $("ds-kpi-total").textContent = `${k.corpus_total ?? 0} 张`;
+        $("ds-kpi-total-sub").textContent = `${k.sources_count ?? 7} 大开源与实拍源聚合`;
+        $("ds-kpi-train").textContent = `${k.train_total ?? 0} 张`;
+        $("ds-kpi-split-sub").textContent = `val_v4 ${k.val_total ?? 0} · test_v4 ${k.test_v4_total ?? 0} · Strict-85 ${k.test_strict85_total ?? 85}`;
+        $("ds-kpi-wet").textContent = `${k.real_wet_total ?? 0} 张`;
+        $("ds-kpi-wet-sub").textContent = `较 v2.0 (10 张) 扩充 ${k.wet_growth_x ?? "—"}×`;
+        $("ds-kpi-rare").textContent = `${k.mild_total ?? 0} / ${k.abrasion_total ?? 0}`;
+        $("ds-kpi-rare-sub").textContent = `轻度 (1级) 与 表面磨损全库真实张数`;
+        $("ds-split-grade-chart").innerHTML = renderSplitGradeSvg(cur.split_grades);
+        $("ds-defect-growth-chart").innerHTML = renderDefectGrowthHtml(cur.defect_comparison);
+
+        const sc = cur.showcase || [];
+        $("dataset-showcase-grid").innerHTML = sc.length
+          ? sc.map((item) => {
+            const gCls = item.grade === "完好" ? "ok" : item.grade === "轻度" ? "warn" : "bad";
+            const media = item.has_image && item.image_url
+              ? `<img class="sc-thumb" src="${esc(item.image_url)}" alt="${esc(item.title)}" loading="lazy">`
+              : `<div class="sc-placeholder">${esc(item.title)}<br><small style="font-weight:400;color:var(--sub)">（本地图片未随 Git 上传）</small></div>`;
+            return `
+              <div class="sc-card">
+                ${media}
+                <div class="sc-body">
+                  <div class="sc-title"><span>${esc(item.title)}</span><span class="badge ${gCls}">${esc(item.grade)}</span></div>
+                  <div class="pill-row">${(item.defects || []).map((d) => `<span class="badge neutral">${esc(d)}</span>`).join("") || '<span class="badge ok">无破损</span>'}</div>
+                  <div class="sc-meta">来源：${esc(item.source)}</div>
+                  <div class="sc-meta">${esc(item.note || "")}</div>
+                </div>
+              </div>`;
+          }).join("")
+          : '<div class="empty-state" style="grid-column:1/-1">暂无训练样例元数据。</div>';
+      }
+
       if (audit && audit.available) {
         $("datagen-audit-summary").innerHTML = `
           <div class="statgrid" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
-            <div class="stat"><div class="n">${audit.glm53_v2_total_labeled}</div><div class="t">GLM-5.3-Flash v2 标注</div></div>
-            <div class="stat"><div class="n">${audit.neon_medium_blind_reviewed}</div><div class="t">Neon Medium 盲审</div></div>
-            <div class="stat"><div class="n">${audit.glm_vs_neon_qwk ?? "—"}</div><div class="t">GLM × Neon QWK</div></div>
+            <div class="stat"><div class="n">${audit.glm53_v2_total_labeled}</div><div class="t">GLM-5.3-Flash 预标总量</div></div>
+            <div class="stat"><div class="n">${audit.neon_medium_blind_reviewed}</div><div class="t">Neon 独立视觉核验</div></div>
+            <div class="stat"><div class="n">${audit.glm_vs_neon_qwk ?? "—"}</div><div class="t">跨标注盲审 QWK</div></div>
           </div>`;
         $("datagen-audit-findings").innerHTML = (audit.key_findings || []).map((f) => `<div class="notice">${esc(f)}</div>`).join("");
       } else {
@@ -748,7 +913,7 @@
       if (cur) {
         const b = cur.balance || {};
         $("curation-balance-banner").textContent =
-          `可训练候选 ${b.train_eligible_total ?? 0} 张（破损 ${b.damaged ?? 0} / 完好 ${b.intact ?? 0}，比值 ${b.imbalance_ratio ?? 1}:1）· 已严格隔离冻结验证/测试集 ${b.excluded_frozen_benchmark ?? 0} 张 · 去重 ${b.excluded_duplicates ?? 0} 张 · 人工回流 ${cur.reflow?.total ?? 0} 张`;
+          `训练集 ${b.train_eligible_total ?? 0} 张（破损 ${b.damaged ?? 0} / 完好 ${b.intact ?? 0}，比值 ${b.imbalance_ratio ?? 1}:1）· 已严格隔离冻结集 ${b.excluded_frozen_benchmark ?? 0} 张 · 8 向去重拦截 ${b.excluded_duplicates ?? 0} 张 · 人工回流 ${cur.reflow?.total ?? 0} 张`;
         $("curation-source-rows").innerHTML = (cur.sources || []).map((s) => `
           <tr>
             <td><b>${esc(s.dataset)}</b></td>
@@ -756,6 +921,9 @@
             <td class="num">${s.damaged}</td>
             <td class="num">${s.intact}</td>
             <td class="num">${s.train_eligible}</td>
+            <td class="num">${s.wet ?? "—"}</td>
+            <td class="num">${s.mild ?? "—"}</td>
+            <td class="num">${s.abrasion ?? "—"}</td>
             <td>${esc(s.annotation_type)}</td>
             <td style="color:var(--sub)">${esc(s.note)}</td>
           </tr>
@@ -1040,6 +1208,14 @@
       } catch (ex) {
         $("datagen-status-msg").textContent = ex.message;
       }
+    });
+
+    // Eval cohort toggle (test_v4 vs Strict-85)
+    document.querySelectorAll("[data-eval-cohort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        evalCohort = btn.dataset.evalCohort || "v4";
+        if (cachedV2Eval && cachedV2Eval.available) renderEvalView(cachedV2Eval);
+      });
     });
 
     window.addEventListener("hashchange", routeView);

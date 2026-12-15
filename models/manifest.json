@@ -1,7 +1,7 @@
 {
   "schema": "cvbox-release-manifest-v2",
-  "version": "2.2.0",
-  "created_at": "2026-12-14T21:03:29.740597+00:00",
+  "version": "3.0.0",
+  "created_at": "2026-12-15T05:52:48.905598+00:00",
   "target_hardware": [
     "Apple Silicon (M-series) CPU",
     "Intel Core i5-1240P (4P+8E, AVX2) CPU",
@@ -32,7 +32,7 @@
     "inspect": {
       "filename": "cvbox-inspect-v2-224.onnx",
       "bytes": 7824437,
-      "sha256": "0f740b0c8cbbe3d31a097ae2ce1dc81089e5987ca1909f1bcffebe4fe7da47fb",
+      "sha256": "d41a90bcaecaf5f0fd518f3e88d24f1a7b8b708fadf1d62bd921bca109c77d85",
       "inputs": [
         {
           "name": "rgb",
@@ -88,27 +88,27 @@
   },
   "calibration": {
     "fusion_weights": [
-      0.50788,
-      1.43995,
-      0.0
+      0.25,
+      0.47056,
+      0.70451
     ],
-    "fusion_bias": -1.33581,
-    "fusion_temperature": 0.9425,
-    "binary_threshold": 0.47,
+    "fusion_bias": -0.26185,
+    "fusion_temperature": 1.7775,
+    "binary_threshold": 0.6,
     "seg_confidence": 0.15,
     "coral_cuts": [
-      0.8,
-      1.1,
-      2.393
+      0.7,
+      1.447,
+      2.489
     ],
     "defect_thresholds": {
-      "wet": 0.58,
-      "collapse": 0.64,
-      "tear": 0.38,
-      "hole": 0.68,
-      "corner": 0.45,
-      "open_seam": 0.39,
-      "abrasion": 0.67
+      "wet": 0.61,
+      "collapse": 0.65,
+      "tear": 0.4,
+      "hole": 0.53,
+      "corner": 0.54,
+      "open_seam": 0.52,
+      "abrasion": 0.42
     },
     "heatmap_thresholds": {
       "damage": {
@@ -116,7 +116,7 @@
         "min_area_ratio": 0.012
       },
       "wet": {
-        "response_threshold": 0.35,
+        "response_threshold": 0.576,
         "min_area_ratio": 0.012
       },
       "collapse": {
@@ -124,8 +124,8 @@
         "min_area_ratio": 0.012
       }
     },
-    "val_binary_auc": 0.909,
-    "val_binary_f1": 0.8791
+    "val_binary_auc": 0.8133,
+    "val_binary_f1": 0.7929
   },
-  "training_data_version": "benchmark-v2 + damaged-pkg-v2 + chanllon-corrugated + curated-open-wet-v3 (1,484 train, 26 real wet; strict SHA-256 + dHash<=8 zero-leakage)"
+  "training_data_version": "cvbox-v4 multi-source balanced corpus (2,504 train, 81 real wet; val_v4=297, test_v4=368; strict SHA-256 + 8-way dHash<=8 zero-leakage)"
 }

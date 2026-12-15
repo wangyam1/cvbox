@@ -1,4 +1,4 @@
-"""Public dataset curation, filtering, and class-imbalance balancing summary."""
+"""Public dataset curation, filtering, class-imbalance balancing, and training data showcase."""
 
 import hashlib
 import json
@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
 from .access import current_user
 from .damage_classifier import DAMAGE_CATALOG
@@ -19,6 +20,8 @@ from .photo_review import read_json
 
 router = APIRouter(prefix='/api/dataset-curation', tags=['数据集筛选与均衡'], dependencies=[Depends(current_user)])
 CURATED_OUTPUT = ROOT / 'data' / 'curated-balanced-manifest.json'
+SNAPSHOT_V4 = ROOT / 'docs' / 'dataset-summary-v4.json'
+SHOWCASE_DIR = ROOT / 'samples' / 'showcase'
 
 
 @lru_cache(maxsize=4096)
@@ -36,7 +39,51 @@ def _frozen_eval_hashes() -> set[str]:
     }
 
 
+def _enrich_showcase(items: list[dict]) -> list[dict]:
+    enriched = []
+    for item in items:
+        fname = Path(str(item.get('file') or '')).name
+        has_img = bool(fname and (SHOWCASE_DIR / fname).is_file())
+        enriched.append({
+            **item,
+            'has_image': has_img,
+            'image_url': f"/api/dataset-curation/showcase/{item['id']}" if has_img else None,
+        })
+    return enriched
+
+
 def build_curation_summary(*, persist: bool = False) -> dict:
+    reflow = feedback_summary()
+    snapshot = read_json(SNAPSHOT_V4, None)
+    if isinstance(snapshot, dict) and snapshot.get('sources'):
+        reflow_items = list(
+            read_json(ROOT / 'data' / 'feedback-dataset' / 'manifest.json', {}).get('items', {}).values()
+        )
+        reflow_dmg = sum(1 for it in reflow_items if it.get('human_label') == 'damaged')
+        reflow_ok = len(reflow_items) - reflow_dmg
+        sources = list(snapshot['sources'])
+        if not any(s.get('dataset') == '人工复核自动回流' for s in sources):
+            sources.append({
+                'dataset': '人工复核自动回流',
+                'total': len(reflow_items),
+                'damaged': reflow_dmg,
+                'intact': reflow_ok,
+                'train_eligible': len(reflow_items),
+                'wet': sum(1 for it in reflow_items if 'wet' in (it.get('human_types') or [])),
+                'mild': 0,
+                'abrasion': sum(1 for it in reflow_items if 'abrasion' in (it.get('human_types') or [])),
+                'annotation_type': '多类别破损回流标注',
+                'note': '低置信度推送与人工修正后自动沉淀的高价值难例（实时同步 SQLite 档案）。',
+            })
+        report = {
+            **snapshot,
+            'sources': sources,
+            'showcase': _enrich_showcase(snapshot.get('showcase') or []),
+            'reflow': reflow,
+        }
+        return report
+
+    # Legacy local-disk fallback when docs/dataset-summary-v4.json is absent
     frozen = _frozen_eval_hashes()
     data_dir = ROOT / 'data'
     sources = []
@@ -85,7 +132,7 @@ def build_curation_summary(*, persist: bool = False) -> dict:
         'damaged_pkg v1',
         [{'is_damaged': r.get('is_damaged'), 'sha256': r.get('sha256')} for r in dp_rows],
         '实例分割多边形',
-        '新引入公开快递破损分割集，含精确破损区域多边形与完好纸箱掩码。',
+        '公开快递破损分割集，含精确破损区域多边形与完好纸箱掩码。',
     )
 
     v3_dir = data_dir / 'segmentation-v3'
@@ -119,7 +166,6 @@ def build_curation_summary(*, persist: bool = False) -> dict:
             note,
         )
 
-    reflow = feedback_summary()
     reflow_rows = [
         {'is_damaged': item.get('human_label') == 'damaged', 'sha256': item.get('sha256')}
         for item in read_json(ROOT / 'data' / 'feedback-dataset' / 'manifest.json', {}).get('items', {}).values()
@@ -174,19 +220,31 @@ def build_curation_summary(*, persist: bool = False) -> dict:
             'excluded_duplicates': excluded_duplicate,
         },
         'strategy': [
-            '采用多源公开数据集聚合（damaged_pkg v1 + segmentation-v3 + packages2 + Parcel2D/3D），突破线下实拍样本稀缺限制。',
-            f'通过 SHA-256 去重并严格隔离冻结 benchmark-v1 验证/测试集（已隔离 {excluded_frozen} 张、去重 {excluded_duplicate} 张），杜绝评估泄漏。',
-            f'当前可训练候选集正负比约 {eligible_damaged}:{eligible_intact}（比例 {imbalance_ratio}:1），训练时对少数类施加 {oversample_factor}x 过采样/损失加权，并结合 Mosaic 与随机翻转均衡正负样本。',
-            '结合低置信度自动推送人工复检与修正标注自动回流，优先补标稀缺破损类别（如受潮、穿孔、边角破损）。',
+            '采用多源公开数据集聚合，突破线下实拍样本稀缺限制。',
+            f'通过 SHA-256 去重并严格隔离冻结 benchmark-v1 验证/测试集（已隔离 {excluded_frozen} 张、去重 {excluded_duplicate} 张）。',
         ],
         'scarce_types': scarce_types,
+        'showcase': [],
         'reflow': reflow,
     }
-    if persist:
+    if persist and CURATED_OUTPUT.parent.is_dir():
         CURATED_OUTPUT.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return report
 
 
 @router.get('')
 def dataset_curation():
-    return build_curation_summary(persist=True)
+    return build_curation_summary(persist=False)
+
+
+@router.get('/showcase/{item_id}')
+def dataset_showcase_image(item_id: str):
+    snapshot = read_json(SNAPSHOT_V4, {})
+    for item in snapshot.get('showcase') or []:
+        if item.get('id') == item_id:
+            fname = Path(str(item.get('file') or '')).name
+            path = SHOWCASE_DIR / fname
+            if path.is_file():
+                return Response(path.read_bytes(), media_type='image/jpeg')
+            break
+    raise HTTPException(404, '未找到训练样例缩略图。')

@@ -1,10 +1,10 @@
 {
-  "schema": "cvbox-annotation-audit-v2",
-  "created_at": "2026-12-14T17:09:31.930559+00:00",
-  "glm53_v2_total_labeled": 852,
-  "neon_medium_blind_reviewed": 231,
-  "glm_vs_neon_graded_pairs": 194,
-  "glm_vs_neon_qwk": 0.7074,
+  "schema": "cvbox-annotation-audit-v4",
+  "created_at": "2026-12-15T05:01:02.908636+00:00",
+  "glm53_v2_total_labeled": 3776,
+  "neon_medium_blind_reviewed": 1301,
+  "glm_vs_neon_graded_pairs": 384,
+  "glm_vs_neon_qwk": 0.8854,
   "glm_grade_dist_on_blind": {
     "0": 40,
     "2": 106,
@@ -29,43 +29,44 @@
     "glm_absent_neon_absent": 59
   },
   "key_findings": [
-    "GLM-5.3-Flash 存在显著的轻度破损高估偏移：全量 852 图中仅标出 2 张轻度（1 级），将绝大多数轻度磕碰/浅表磨损直接归入中度（2 级）；经 Gemini 4 Neon Medium 独立盲审后，仅 240 张盲审子集即纠偏找回轻度样本。",
-    "GLM-5.3-Flash 对受潮（wet）偏保守，通过升级提示词（显式区分局部水渍与环境阴影、区分 absent 与 unknown）并由 Neon Medium 对全部 43 张疑似受潮样本逐图盲审，避免了漏标受潮被静默固化为负样本。",
-    "在 damaged-pkg-v1 的 334 张图中检出并隔离 10 张与冻结验证/测试集 dHash≤8 的近重复图，保证零评估泄漏。"
+    "多源扩容与类别均衡：全库由 v2.0 的 775 张扩充至 3,169 张唯一实拍（4.1×），按「数据源 × 缺陷 × 等级」分层 IID 划分并执行 SHA-256 + 8 向旋转翻转 dHash≤8 零泄漏隔离，箱子潮湿 10→135 张（13.5×）、表面磨损 62→381 张（6.1×）、轻度破损 45→458 张。",
+    "Neon Medium 201 图盲审受潮净化：对多语种公开检索召回的 201 张受潮候选逐图无提示盲审，锁定 82 张肉眼清晰可见水渍/雨滴/浸湿的纯真实受潮箱，将 94 张纯干箱纠偏为 wet=absent 难负样本，剔除 25 张非纸箱图。",
+    "独立盲审一致性达标：test_ext 134 张 GLM 预标样本全部经 Neon Medium 独立盲审（剔除 3 张越界图，131 对分级 QWK = 0.8854），叠加 64 图双盲复核 QWK = 0.8115，均稳定高于 0.75 验收门槛。",
+    "扩容独立评估集 test_v4（N=368，363 张有效分级）100% 视觉核验真值，四级样本均衡（完好 146 / 轻度 55 / 中度 102 / 重度 60），真实受潮 32 正例、扁塌 114 正例，同时原封不动保留历史冻结 strict-85。"
   ],
   "splits": {
-    "train_total": 613,
+    "train_total": 2504,
     "train_grades": {
-      "0": 215,
-      "2": 229,
-      "3": 136,
-      "1": 33
+      "0": 1130,
+      "1": 355,
+      "2": 728,
+      "3": 291
     },
     "train_defects_present": {
-      "wet": 5,
-      "collapse": 266,
-      "tear": 337,
-      "hole": 118,
-      "corner": 236,
-      "open_seam": 179,
-      "abrasion": 48
+      "wet": 81,
+      "collapse": 625,
+      "tear": 806,
+      "hole": 376,
+      "corner": 744,
+      "open_seam": 444,
+      "abrasion": 282
     },
-    "val_total": 77,
+    "val_total": 297,
     "val_grades": {
-      "0": 32,
-      "3": 16,
-      "2": 19,
       "-1": 3,
-      "1": 7
+      "0": 120,
+      "1": 48,
+      "2": 85,
+      "3": 41
     },
     "val_defects_present": {
-      "wet": 2,
-      "collapse": 30,
-      "tear": 33,
-      "hole": 12,
-      "corner": 31,
-      "open_seam": 17,
-      "abrasion": 7
+      "wet": 22,
+      "collapse": 81,
+      "tear": 95,
+      "hole": 35,
+      "corner": 105,
+      "open_seam": 54,
+      "abrasion": 45
     },
     "test_strict85_total": 85,
     "test_grades": {
@@ -91,6 +92,49 @@
       "corner": 34,
       "open_seam": 26,
       "abrasion": 7
+    },
+    "full_corpus_total": 3169,
+    "full_corpus_grades": {
+      "-1": 8,
+      "0": 1396,
+      "1": 458,
+      "2": 915,
+      "3": 392
+    },
+    "full_corpus_defects_present": {
+      "wet": 135,
+      "collapse": 820,
+      "tear": 994,
+      "hole": 448,
+      "corner": 981,
+      "open_seam": 572,
+      "abrasion": 381
+    },
+    "test_v4_total": 368,
+    "test_v4_grades": {
+      "-1": 5,
+      "0": 146,
+      "1": 55,
+      "2": 102,
+      "3": 60
+    },
+    "test_v4_defects_present": {
+      "wet": 32,
+      "collapse": 114,
+      "tear": 93,
+      "hole": 37,
+      "corner": 132,
+      "open_seam": 74,
+      "abrasion": 54
     }
-  }
+  },
+  "v2_initial_glm_vs_neon_qwk": 0.7074,
+  "v4_cross_audit_qwk": 0.8115,
+  "v4_wet_purification": {
+    "candidates_blind_audited": 201,
+    "confirmed_visibly_wet": 82,
+    "converted_dry_hard_negatives": 94,
+    "removed_out_of_scope": 25
+  },
+  "v4_test_ext_glm_vs_neon_qwk": 0.8854
 }

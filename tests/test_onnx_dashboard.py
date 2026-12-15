@@ -60,6 +60,13 @@ class PrismDashboardContractTests(unittest.TestCase):
         self.assertIn('id="cond-wet-card"', html)
         self.assertIn('id="cond-collapse-card"', html)
         self.assertIn('id="inspect-explain-bars"', html)
+        # Verify Training Data Showcase & Dual-Cohort Eval UI elements
+        self.assertIn('id="training-data-showcase-panel"', html)
+        self.assertIn('id="dataset-showcase-grid"', html)
+        self.assertIn('id="ds-split-grade-chart"', html)
+        self.assertIn('id="ds-defect-growth-chart"', html)
+        self.assertIn('id="cohort-btn-v4"', html)
+        self.assertIn('id="cohort-btn-s85"', html)
 
     def test_v2_evaluation_report_schema_when_present(self):
         report_path = ROOT / 'models' / 'eval-v2-report.json'

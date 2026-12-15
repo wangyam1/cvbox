@@ -118,8 +118,8 @@ class ParcelInspectDataset(Dataset):
         records: list[dict],
         *,
         is_train: bool = False,
-        synth_wet_prob: float = 0.06,
-        synth_collapse_prob: float = 0.12,
+        synth_wet_prob: float = 0.03,
+        synth_collapse_prob: float = 0.10,
         seed: int = 42,
     ):
         self.records = records
@@ -369,7 +369,7 @@ def compute_multitask_loss(
         bce_d = F.binary_cross_entropy_with_logits(
             out["defect_logits"], dy, pos_weight=defect_pos_weight, reduction="none"
         )
-        ch_w = torch.tensor([2.4, 1.5, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=bce_d.dtype, device=bce_d.device).unsqueeze(0)
+        ch_w = torch.tensor([2.2, 1.6, 1.0, 1.15, 1.0, 1.05, 1.25], dtype=bce_d.dtype, device=bce_d.device).unsqueeze(0)
         w_mask = dk * ch_w
         loss_defect = (bce_d * w_mask).sum() / w_mask.sum().clamp(min=1.0)
     else:
@@ -507,10 +507,10 @@ def train_variant(
     train_ds = ParcelInspectDataset(train_records, is_train=True, seed=seed)
     val_ds = ParcelInspectDataset(val_records, is_train=False, seed=seed)
 
-    # Class-balanced sampling across 4 severity levels + strong real-wet oversampling (real wet >= 75% of wet positives!)
+    # Class-balanced sampling across 4 severity levels + balanced rare-defect oversampling (real wet >= 85%!)
     grade_counts = Counter(r["grade_level"] for r in train_records if r["grade_level"] >= 0)
     n_real_wet = sum(1 for r in train_records if (r.get("defects") or {}).get("wet") == "present")
-    wet_boost = min(14.0, max(5.0, 220.0 / max(1, n_real_wet)))
+    wet_boost = min(12.0, max(1.8, 360.0 / max(1, n_real_wet)))
     sample_weights = []
     for r in train_records:
         g = r["grade_level"]
@@ -519,7 +519,11 @@ def train_variant(
         if d.get("wet") == "present":
             w *= wet_boost
         if d.get("collapse") == "present":
-            w *= 1.30
+            w *= 1.20
+        if d.get("abrasion") == "present":
+            w *= 1.25
+        if d.get("hole") == "present":
+            w *= 1.15
         sample_weights.append(w)
     sampler = WeightedRandomSampler(sample_weights, num_samples=len(train_records), replacement=True)
 
@@ -535,15 +539,15 @@ def train_variant(
     )
     gw = gw / gw.mean()
 
-    # Positive weights for 7 defects (balanced so real wet positives produce confident probabilities)
+    # Positive weights for 7 defects (calibrated to effective sampled frequency so probs stay well-calibrated)
     pos_w = []
     for cname in DEFECT_NAMES:
         if cname == "wet":
-            pos_w.append(4.0)
+            pos_w.append(2.4 if n_real_wet >= 60 else 4.0)
             continue
         pos = sum(1 for r in train_records if (r.get("defects") or {}).get(cname) == "present")
         neg = sum(1 for r in train_records if (r.get("defects") or {}).get(cname) == "absent")
-        pos_w.append(min(4.5, max(1.0, math.sqrt(max(1, neg) / max(1, pos)))))
+        pos_w.append(min(3.5, max(1.0, math.sqrt(max(1, neg) / max(1, pos)))))
     defect_pw = torch.tensor(pos_w, dtype=torch.float32, device=device)
 
     model = BoxInspectNet(pretrained=True, use_prior=use_prior, use_coral=use_coral, dropout=0.28).to(device)
@@ -585,7 +589,10 @@ def train_variant(
             col_f1 = (ev["defects"].get("collapse") or {}).get("f1") or 0.0
             wet_info = ev["defects"].get("wet") or {}
             wet_auc = wet_info.get("auc") or 0.5
-            if (wet_info.get("pos") or 0) >= 5:
+            wet_f1 = wet_info.get("f1") or 0.0
+            if (wet_info.get("pos") or 0) >= 15:
+                score = 0.28 * ev["qwk"] + 0.22 * ev["macro_f1"] + 0.16 * ev["binary_auc"] + 0.12 * col_f1 + 0.12 * wet_f1 + 0.10 * wet_auc
+            elif (wet_info.get("pos") or 0) >= 5:
                 score = 0.36 * ev["qwk"] + 0.20 * ev["macro_f1"] + 0.18 * ev["binary_auc"] + 0.10 * col_f1 + 0.16 * wet_auc
             else:
                 score = 0.45 * ev["qwk"] + 0.25 * ev["macro_f1"] + 0.20 * ev["binary_auc"] + 0.10 * col_f1
@@ -660,13 +667,14 @@ def main() -> None:
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     train_records = manifest["train"]
-    val_records = manifest["val"]
-    val_sel_records = list(val_records) + list(manifest.get("val_wet", []))
+    val_records = manifest.get("val_v4") or manifest["val"]
+    val_sel_records = val_records if manifest.get("val_v4") else (list(val_records) + list(manifest.get("val_wet", [])))
     test_records = manifest["test"]
+    test_v4_records = manifest.get("test_v4") or []
     test_wet_records = manifest.get("test_real_wet", [])
     print(
-        f"Records: train={len(train_records)}, val={len(val_records)} (+{len(manifest.get('val_wet', []))} real-wet val), "
-        f"test={len(test_records)} (+{len(test_wet_records)} real-wet holdout)",
+        f"Records: train={len(train_records)}, val_sel={len(val_sel_records)}, "
+        f"test_strict85={len(test_records)}, test_v4={len(test_v4_records)}",
         flush=True,
     )
 
@@ -678,8 +686,13 @@ def main() -> None:
 
     ablation_results = []
     full_model = None
-    val_loader = DataLoader(ParcelInspectDataset(val_records, is_train=False), batch_size=32, shuffle=False)
+    val_loader = DataLoader(ParcelInspectDataset(val_sel_records, is_train=False), batch_size=32, shuffle=False)
     test_loader = DataLoader(ParcelInspectDataset(test_records, is_train=False), batch_size=32, shuffle=False)
+    test_v4_loader = (
+        DataLoader(ParcelInspectDataset(test_v4_records, is_train=False), batch_size=32, shuffle=False)
+        if test_v4_records
+        else None
+    )
     test_wet_loader = (
         DataLoader(ParcelInspectDataset(test_wet_records, is_train=False), batch_size=32, shuffle=False)
         if test_wet_records
@@ -701,19 +714,27 @@ def main() -> None:
             out_dir=args.out_dir,
             seed=args.seed,
         )
-        # Evaluate frozen checkpoint once on test for controlled ablation table
+        # Evaluate frozen checkpoint once on strict-85 AND expanded test_v4 for controlled ablation table
         ev_val = evaluate_model(model, val_loader, device)
         ev_test = evaluate_model(model, test_loader, device)
         info["val_final"] = {k: v for k, v in ev_val.items() if k != "raw"}
         info["test_ablation"] = {k: v for k, v in ev_test.items() if k != "raw"}
+        if test_v4_loader is not None:
+            ev_v4 = evaluate_model(model, test_v4_loader, device)
+            info["test_v4_ablation"] = {k: v for k, v in ev_v4.items() if k != "raw"}
         if test_wet_loader is not None:
             ev_tw = evaluate_model(model, test_wet_loader, device)
             info["test_real_wet_raw"] = (ev_tw.get("defects") or {}).get("wet")
         ablation_results.append(info)
+        v4_str = ""
+        if test_v4_loader is not None:
+            t4 = info["test_v4_ablation"]
+            w4 = (t4.get("defects") or {}).get("wet") or {}
+            c4 = (t4.get("defects") or {}).get("collapse") or {}
+            v4_str = f" | TEST_V4(N={t4['n_graded']}): QWK={t4['qwk']} MF1={t4['macro_f1']} Acc={t4['accuracy']} BinAUC={t4['binary_auc']} WetF1={w4.get('f1')}(AUC={w4.get('auc')}) ColF1={c4.get('f1')}"
         print(
-            f"  -> {vname} TEST: QWK={info['test_ablation']['qwk']} Macro-F1={info['test_ablation']['macro_f1']} "
-            f"Acc={info['test_ablation']['accuracy']} BinAUC={info['test_ablation']['binary_auc']}"
-            + (f" RealWetAUC={info.get('test_real_wet_raw', {}).get('auc')}" if test_wet_loader else ""),
+            f"  -> {vname} STRICT85: QWK={info['test_ablation']['qwk']} Macro-F1={info['test_ablation']['macro_f1']} "
+            f"Acc={info['test_ablation']['accuracy']} BinAUC={info['test_ablation']['binary_auc']}" + v4_str,
             flush=True,
         )
         if vname == "box_inspect_v2_full":
@@ -727,7 +748,12 @@ def main() -> None:
         "device": str(device),
         "epochs": args.epochs,
         "seed": args.seed,
-        "counts": {"train": len(train_records), "val": len(val_records), "test": len(test_records)},
+        "counts": {
+            "train": len(train_records),
+            "val": len(val_sel_records),
+            "test_strict85": len(test_records),
+            "test_v4": len(test_v4_records),
+        },
         "variants": ablation_results,
         "onnx": onnx_meta,
     }

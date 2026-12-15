@@ -274,17 +274,28 @@
 
   <!-- 视图 3：模型评估 -->
   <section class="view" id="view-eval" data-testid="view-eval">
+    <div class="cohort-bar">
+      <div>
+        <strong style="font-size:14px">独立评估基准切换</strong>
+        <span id="eval-cohort-desc" style="display:block;font-size:12px;color:var(--sub)">默认展示扩容均衡独立集 test_v4（全等级与 7 类缺陷大样本实测），支持一键切回历史冻结 Strict-85 与旧基线同口径对照。</span>
+      </div>
+      <div class="tools">
+        <button class="xbtn active" type="button" id="cohort-btn-v4" data-eval-cohort="v4">扩容均衡集 test_v4</button>
+        <button class="xbtn" type="button" id="cohort-btn-s85" data-eval-cohort="strict85">历史冻结 Strict-85</button>
+      </div>
+    </div>
+
     <div class="statgrid" id="eval-kpis">
-      <div class="stat"><div class="n" id="eval-strict-auc">—</div><div class="t">Strict-85 融合 ROC-AUC</div><div class="s" id="eval-strict-ci">—</div></div>
+      <div class="stat"><div class="n" id="eval-strict-auc">—</div><div class="t" id="eval-auc-title">二分类融合 ROC-AUC</div><div class="s" id="eval-strict-ci">—</div></div>
       <div class="stat"><div class="n" id="eval-qwk">—</div><div class="t">四级分级 QWK</div><div class="s" id="eval-macro-f1">—</div></div>
-      <div class="stat"><div class="n" id="eval-collapse-f1">—</div><div class="t">箱子扁塌 F1（独立真实集）</div><div class="s" id="eval-wet-info">—</div></div>
-      <div class="stat"><div class="n" id="eval-overlay-cov">—</div><div class="t">浅色覆盖全实例图率（未达标）</div><div class="s" id="eval-overlay-fp">—</div></div>
+      <div class="stat"><div class="n" id="eval-collapse-f1">—</div><div class="t">潮湿 / 扁塌专项 F1（独立真实集）</div><div class="s" id="eval-wet-info">—</div></div>
+      <div class="stat"><div class="n" id="eval-overlay-cov">—</div><div class="t">浅色覆盖全实例图率（Strict-85）</div><div class="s" id="eval-overlay-fp">—</div></div>
     </div>
 
     <div class="grid-2">
       <div class="panel">
         <div class="panel-head">
-          <span class="panel-title">二分类 ROC 曲线对比（Strict-85 严格独立集）</span>
+          <span class="panel-title" id="eval-roc-title">二分类 ROC 曲线对比</span>
           <span class="badge ok" id="eval-roc-badge">零泄漏冻结集</span>
         </div>
         <div id="eval-roc-svg"></div>
@@ -293,7 +304,7 @@
 
       <div class="panel">
         <div class="panel-head">
-          <span class="panel-title">四级严重程度混淆矩阵（锁定独立测试集）</span>
+          <span class="panel-title" id="eval-cm-title">四级严重程度混淆矩阵（锁定独立测试集）</span>
           <span class="badge neutral" id="eval-cm-n">—</span>
         </div>
         <div id="eval-grade-matrix"></div>
@@ -304,20 +315,21 @@
     <div class="panel">
       <div class="panel-head">
         <span class="panel-title">同骨干严格消融实验（MobileNetV3-Small · 验证创新点逐项贡献）</span>
-        <span class="badge ok">同一冻结测试集</span>
+        <span class="badge ok" id="eval-ablation-badge">同一冻结测试集</span>
       </div>
       <div class="scroll">
         <table>
           <thead>
             <tr>
               <th>消融配置</th>
-              <th>物理光谱先验融合</th>
-              <th>Concept-Residual CORAL</th>
-              <th>空间热图回退</th>
+              <th>物理先验融合</th>
+              <th>CORAL 分级</th>
+              <th>热图回退</th>
               <th>四级 QWK</th>
               <th>四级 Macro-F1</th>
               <th>准确率</th>
               <th>二分类 AUC</th>
+              <th>受潮 AUC</th>
               <th>浅色覆盖提升</th>
             </tr>
           </thead>
@@ -328,10 +340,10 @@
 
     <div class="grid-2">
       <div class="panel">
-        <div class="panel-head"><span class="panel-title">潮湿（wet）与扁塌（collapse）专项指标</span><span class="badge neutral">实测口径</span></div>
+        <div class="panel-head"><span class="panel-title">全 7 类缺陷与潮湿/扁塌独立真实集指标</span><span class="badge neutral" id="eval-wc-badge">实测口径</span></div>
         <div class="scroll">
           <table>
-            <thead><tr><th>缺陷类别</th><th>评估集合</th><th>正/负样本</th><th>Precision</th><th>Recall</th><th>F1</th><th>状态</th></tr></thead>
+            <thead><tr><th>缺陷类别</th><th>评估集合</th><th>正/负样本</th><th>Precision</th><th>Recall</th><th>F1</th><th>AUC</th><th>状态</th></tr></thead>
             <tbody id="eval-wet-collapse-rows"></tbody>
           </table>
         </div>
@@ -346,11 +358,54 @@
 
   <!-- 视图 4：数据与标注 -->
   <section class="view" id="view-datagen" data-testid="view-datagen">
+    <!-- 全新：训练数据全景展示与类别均衡分析 -->
+    <div class="panel" id="training-data-showcase-panel">
+      <div class="panel-head">
+        <div>
+          <span class="panel-title">训练数据全景展示与类别均衡分析（v4 多源零泄漏全库）</span>
+          <div style="font-size:12px;color:var(--sub)">展示多源开源实拍聚合规模、Train / Val / Test 四级分级分布、7 类缺陷扩充对比（v2.0 → v4.0）与各类代表性真实训练样例。</div>
+        </div>
+        <span class="badge ok" id="dataset-v4-badge">SHA-256 + 8向去重</span>
+      </div>
+
+      <div class="statgrid" id="dataset-kpis" style="margin-bottom:4px">
+        <div class="stat"><div class="n" id="ds-kpi-total">—</div><div class="t">全库唯一真实纸箱数</div><div class="s" id="ds-kpi-total-sub">—</div></div>
+        <div class="stat"><div class="n" id="ds-kpi-train">—</div><div class="t">训练集规模 (train_v4)</div><div class="s" id="ds-kpi-split-sub">—</div></div>
+        <div class="stat"><div class="n" id="ds-kpi-wet">—</div><div class="t">盲审净化真实受潮 (wet)</div><div class="s" id="ds-kpi-wet-sub">—</div></div>
+        <div class="stat"><div class="n" id="ds-kpi-rare">—</div><div class="t">轻度 / 表面磨损扩充</div><div class="s" id="ds-kpi-rare-sub">—</div></div>
+      </div>
+
+      <div class="grid-2">
+        <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:14px">
+          <div class="panel-head" style="margin-bottom:8px">
+            <span style="font-size:13.5px;font-weight:600">Train / Val / Test 四级严重程度划分（原生 SVG）</span>
+            <span class="badge neutral">每级大样本均衡</span>
+          </div>
+          <div id="ds-split-grade-chart"></div>
+        </div>
+        <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:14px">
+          <div class="panel-head" style="margin-bottom:8px">
+            <span style="font-size:13.5px;font-weight:600">7 类缺陷扩充对比（旧 v2.0 灰条 → 现 v4.0 彩条）</span>
+            <span class="badge ok">逆频率采样加权</span>
+          </div>
+          <div id="ds-defect-growth-chart"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="panel-head" style="margin-bottom:10px">
+          <span style="font-size:13.5px;font-weight:600">代表性真实训练样本图鉴（按缺陷与严重等级分层抽样 · 仅取自 train_v4）</span>
+          <span class="badge neutral" id="ds-showcase-note">零测试泄漏展示</span>
+        </div>
+        <div class="showcase-grid" id="dataset-showcase-grid"></div>
+      </div>
+    </div>
+
     <div class="grid-2">
       <div class="panel">
         <div class="panel-head">
           <span class="panel-title">GLM-5.3-Flash v2 × Gemini 4 Neon Medium 盲审质量审计</span>
-          <span class="badge ok">cvbox-glm53-v2.0</span>
+          <span class="badge ok">cvbox-glm53-v2 + Neon 净化</span>
         </div>
         <div id="datagen-audit-summary"></div>
         <div id="datagen-audit-findings" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -392,7 +447,7 @@
       <div id="curation-balance-banner" class="notice"></div>
       <div class="scroll">
         <table>
-          <thead><tr><th>数据源</th><th>总数</th><th>破损</th><th>完好</th><th>可训练数</th><th>标注类型</th><th>说明</th></tr></thead>
+          <thead><tr><th>数据源</th><th>总数</th><th>破损</th><th>完好</th><th>训练集</th><th>受潮</th><th>轻度</th><th>磨损</th><th>标注类型</th><th>说明</th></tr></thead>
           <tbody id="curation-source-rows"></tbody>
         </table>
       </div>
