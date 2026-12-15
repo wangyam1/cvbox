@@ -163,6 +163,62 @@ $env:CVBOX_ORT_THREADS="4"; python app.py
 
 ---
 
+## 数据集来源与加载说明（v4 均衡全库 · 3,169 张唯一实拍）
+
+仓库遵循轻量化与版权规范，**不随 Git 上传任何原始图片**；部署推理仅需仓库自带的两份最优 ONNX 权重，无需下载数据集。若需复现训练、查看完整开源仓链接或加载自定义数据，请同时参考详尽手册 **[docs/DATA_GUIDE.md](docs/DATA_GUIDE.md)** 与元数据快照 **[docs/dataset-summary-v4.json](docs/dataset-summary-v4.json)**。
+
+### 1. 使用的数据集清单（7 大渠道，8 向旋转翻转 `dHash ≤ 8` 零泄漏隔离）
+
+| 数据来源 | 获取渠道 | 纳入数（训练 / 全库） | 主要覆盖与贡献 |
+|---|---|---:|---|
+| **`damaged_pkg v1`** | Roboflow 公开快递破损分割集 | `272 / 272` | 精确破损实例多边形 + GLM/Neon 4 级 7 类重标 |
+| **`benchmark-v2` / 自建实拍** | 自建实拍 + `packages2-v1` + `Parcel2D/3D` + `TAMPAR` | `341 / 503` | 提供历史冻结基准 `val-77` 与 `Strict-85` |
+| **`chanllon` 瓦楞纸箱开源库** | [`chanllon/corrugated-cardboard-boxes-dataset`](https://github.com/chanllon/corrugated-cardboard-boxes-dataset) | `768 / 934` | 国内驿站手机俯拍，大幅补齐轻度（281）与磨损（163） |
+| **Kaggle 破损包裹主动挖掘** | [`ayesha19765/damaged-package-detection`](https://www.kaggle.com/datasets/ayesha19765/damaged-package-detection)（8.5k 去增广） | `169 / 242` | 剥离 `.rf.` 增广副本与 3D 渲染后主动挖掘稀缺样本 |
+| **HF & GitHub 13 开源纸箱仓** | `Hilbs/Packaging` + `warehouse-damage-detection` + `Edge-Based-Damaged-Box-Detection` 等 13 仓（完整链接见 [DATA_GUIDE.md](docs/DATA_GUIDE.md)） | `334 / 478` | 穿孔、撕裂、开缝、仓储理赔受潮、门廊完好箱 |
+| **多语种真实受潮专项** | 跨 6 语种（EN/ZH/JA/KO/FR/DE）公开图源（Openverse / Wikimedia / Flickr / Bing 公开源） | `519 / 602` | 经 Neon Medium 201 图无提示盲审净化：**97 张纯可见受潮** + 94 张干箱难负样本 |
+| **Flickr / Wikimedia 稀有缺陷专项** | Wikimedia Commons API / Flickr Public Feed / Openverse API | `101 / 138` | 85 联系表 Neon 逐图核验的轻度、表面磨损与穿孔箱 |
+
+> **标签均衡效果（`v2.0 → v4.0`）**：全库 `775 → 3,169` 张（`4.1×`），其中 **箱子潮湿 `10 → 135`（`13.5×`）**、**表面磨损 `62 → 381`（`6.1×`）**、**轻度破损 `45 → 458`（`10.2×`）**、**穿孔 `141 → 448`（`3.2×`）**；按「数据源 × 缺陷 × 等级」三层同分布划分为 `train_v4 (2,504)` / `val_v4 (297)` / `test_v4 (368)`（含 `Strict-85`，`test_v4` 100% 经视觉核验）。
+
+### 2. 如何加载数据（推理样例 / Python 训练 / 复现构建）
+
+- **（1）Web 端部署与自定义样例加载（零数据集可启动）**
+  - `#/datagen` 的 **训练数据全景展示** 自动加载随仓发布的 `docs/dataset-summary-v4.json`，洁净克隆即完整展示。
+  - 若要替换质检台内置样例，在项目根目录创建 `samples/` 放入 `.jpg` 与 `samples/index.json`（格式 `{"id": {"label": "显示名", "file": "xx.jpg"}}`）；若要在 `#/datagen` 展示 8 张真实训练缩略图，放入 `samples/showcase/sc_*.jpg` 即可自动加载（均已 gitignore）。
+- **（2）Python 直接加载 `BoxInspectNet` 多任务数据集**
+  ```python
+  import json
+  from pathlib import Path
+  from torch.utils.data import DataLoader
+  from scripts.train_box_inspect import ParcelInspectDataset
+
+  mf = json.loads(Path("data/annotations-v2/training-manifest-v4.json").read_text(encoding="utf-8"))
+  train_loader = DataLoader(ParcelInspectDataset(mf["train"], is_train=True), batch_size=48, shuffle=True)
+  val_loader = DataLoader(ParcelInspectDataset(mf["val_v4"], is_train=False), batch_size=32)
+  # 每个 batch 返回: rgb (B,3,224,224), prior (B,4,224,224), grade (B,), defect_y/defect_known (B,7), hm_targets (B,3,28,28)
+  ```
+- **（3）命令行一键重建清单、训练双模型与冻结校准**
+  ```bash
+  conda activate cvbox
+  pip install -r requirements-train.txt
+
+  # 构建 8 向去重零泄漏 v4 清单与前端元数据快照
+  python scripts/build_manifest_v4.py
+  python scripts/export_dataset_summary_v4.py
+
+  # 加载 data/seg-v2-416/data.yaml 训练 YOLO11n-seg v2 并导出 ONNX
+  PYTHONPATH=. python scripts/build_seg_v2_dataset.py
+  PYTHONPATH=. python scripts/train_seg_v2.py --data data/seg-v2-416/data.yaml --epochs 55 --imgsz 416
+
+  # 加载 training-manifest-v4.json 训练 BoxInspectNet v3（含 3 组消融）并冻结校准评估
+  PYTHONPATH=. python scripts/train_box_inspect.py --manifest data/annotations-v2/training-manifest-v4.json --epochs 36 --batch-size 48
+  PYTHONPATH=. python scripts/calibrate_and_eval_v2.py --manifest data/annotations-v2/training-manifest-v4.json --version 3.0.0
+  ```
+- **（4）自定义业务图片加载**：可在前端 `#/datagen` 直接上传 `1–20` 张新照片做 GLM-5.3-Flash 预标，或在 `#/inspect` 人工复核保存后自动回流至 `data/feedback-dataset/` 并导出标准 YOLO/JSON 包。
+
+---
+
 ## 仓库目录结构
 
 ```text
@@ -193,7 +249,7 @@ cvbox/
 │   ├── eval-v2-report.json       # 冻结全量评测与消融结果
 │   └── cpu-benchmark.json        # 纯 CPU 暖机延迟基准记录
 ├── scripts/                      # 数据重标、盲审制图、防泄漏集构建、训练、校准与压测脚本
-├── docs/                         # 标注审计报告、前端视觉验收报告与调研文档
+├── docs/                         # 数据集来源与加载指南 (DATA_GUIDE.md)、元数据快照、盲审审计与前端验收报告
 └── tests/                        # 自动化回归测试套件（洁净克隆纯 CPU 可全绿运行）
 ```
 
